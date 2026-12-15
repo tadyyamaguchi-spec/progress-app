@@ -65,7 +65,7 @@
       appId: ""
     };
 
-    const MAX_FILE_BYTES = 1.5 * 1024 * 1024; // 1ファイル1.5MB目安
+    const MAX_FILE_BYTES = 1.5 * 1024 * 1024;
 
     const formatFileSize = (bytes) => {
       if (!bytes && bytes !== 0) return '';
@@ -84,12 +84,33 @@
       document.body.removeChild(a);
     };
 
+    // タスクID単位で最新データを統合（マージ）する関数
+    const mergeTaskLists = (localList, cloudList, deletedIds = []) => {
+      const deletedSet = new Set(deletedIds || []);
+      const map = new Map();
+      (localList || []).forEach((t) => {
+        if (t && t.id && !deletedSet.has(t.id)) {
+          map.set(t.id, t);
+        }
+      });
+      (cloudList || []).forEach((t) => {
+        if (t && t.id && !deletedSet.has(t.id)) {
+          const existing = map.get(t.id);
+          if (!existing || (t.updatedAt || 0) > (existing.updatedAt || 0)) {
+            map.set(t.id, t);
+          }
+        }
+      });
+      return Array.from(map.values());
+    };
+
     // --- シンプルなSVGアイコンコンポーネント ---
     const Icon = ({ name, className = "w-5 h-5" }) => {
       const icons = {
         briefcase: <><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></>,
         home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></>,
         calendar: <><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></>,
+        sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></>,
         plus: <><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></>,
         check: <><polyline points="20 6 9 17 4 12"/></>,
         clock: <><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></>,
@@ -139,7 +160,6 @@
       return formatDate(d);
     };
 
-    // サブタスク配列から進捗率とステータスを算出
     const calcProgressFromSubtasks = (subtasks, fallbackProgress = 0, fallbackStatus = 'todo') => {
       const validItems = (subtasks || []).filter((s) => (s.text || '').trim() !== '');
       if (validItems.length === 0) {
@@ -167,7 +187,7 @@
         endTime: '11:30',
         subtasks: [
           { id: 'sub-1', text: '売上・進捗データの集計', done: true, dueDate: getOffsetDate(-1), assigneeNote: '自分', prepItems: '経理CSVデータ、前月比シート' },
-          { id: 'sub-2', text: '要因分析と改善案の整理', done: true, dueDate: getOffsetDate(0), assigneeNote: '田中さん確認済', prepItems: '分析テンプレート' },
+          { id: 'sub-2', text: '要因分析と改善案の整理', done: false, dueDate: getOffsetDate(0), assigneeNote: '田中さん確認', prepItems: '分析テンプレート' },
           { id: 'sub-3', text: '共有用スライドの最終確認', done: false, dueDate: getOffsetDate(2), assigneeNote: '会議前日までにPDF化', prepItems: '発表用PC、配布資料データ' }
         ],
         memo: '完了日付までに共有を完了させる。',
@@ -201,7 +221,7 @@
         startTime: '08:30',
         endTime: '10:00',
         subtasks: [
-          { id: 'sub-6', text: '装備・補給の準備', done: true, dueDate: getOffsetDate(0), assigneeNote: '自分', prepItems: 'ランニングシューズ、ウェア、ドリンク' },
+          { id: 'sub-6', text: '装備・補給の準備', done: false, dueDate: getOffsetDate(0), assigneeNote: '自分', prepItems: 'ランニングシューズ、ウェア、ドリンク' },
           { id: 'sub-7', text: '10kmペース走（4:55/km目安）', done: false, dueDate: getWeekendDate(), assigneeNote: '公園周回コース', prepItems: 'GPSウォッチ、タオル' }
         ],
         memo: '水分補給とクールダウンを忘れずに。',
@@ -239,7 +259,7 @@
         `■ 全体完了日付: ${task.date}\n` +
         `■ ステータス: ${statusText}（進捗率: ${task.progress}%）\n` +
         (subText ? `■ 具体的な作業内容:\n${subText}\n` : '') +
-        `■ 全体メモ:\n${task.memo || 'なし'}` +
+        `■ 補足・メモ:\n${task.memo || 'なし'}` +
         (attNames ? `\n■ 添付ファイル: ${attNames}` : '')
       );
 
@@ -302,25 +322,38 @@
     // メインアプリケーション
     // =========================================================================
     function App() {
-      const STORAGE_KEY = 'wp_progress_tasks_v5';
+      const STORAGE_KEY = 'wp_progress_tasks_v6';
+      const DELETED_KEY = 'wp_progress_deleted_v1';
       const SYNC_CODE_KEY = 'wp_progress_sync_code_v1';
 
       const [tasks, setTasks] = useState(() => {
         try {
           const saved =
             localStorage.getItem(STORAGE_KEY) ||
+            localStorage.getItem('wp_progress_tasks_v5') ||
             localStorage.getItem('wp_progress_tasks_v4') ||
-            localStorage.getItem('wp_progress_tasks_v3') ||
-            localStorage.getItem('wp_progress_tasks_v2');
+            localStorage.getItem('wp_progress_tasks_v3');
           return saved ? JSON.parse(saved) : INITIAL_TASKS;
         } catch {
           return INITIAL_TASKS;
         }
       });
 
+      const [deletedIds, setDeletedIds] = useState(() => {
+        try {
+          const saved = localStorage.getItem(DELETED_KEY);
+          return saved ? JSON.parse(saved) : [];
+        } catch {
+          return [];
+        }
+      });
+
       const [categoryFilter, setCategoryFilter] = useState('all');
       const [statusFilter, setStatusFilter] = useState('all');
-      const [activeTab, setActiveTab] = useState('list');
+      const [activeTab, setActiveTab] = useState('today'); // 'today' | 'list' | 'calendar'
+      const [expandedTaskIds, setExpandedTaskIds] = useState({});
+      const [showCompletedSection, setShowCompletedSection] = useState(true);
+
       const [calendarMonth, setCalendarMonth] = useState(() => {
         const now = new Date();
         return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -355,7 +388,7 @@
 
       const showToast = (msg) => {
         setToast(msg);
-        setTimeout(() => setToast(null), 3000);
+        setTimeout(() => setToast(null), 2800);
       };
 
       useEffect(() => {
@@ -363,9 +396,16 @@
           localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
         } catch (e) {
           console.error(e);
-          showToast('保存容量の上限に近づいています。大きな添付ファイルは減らしてください。');
         }
       }, [tasks]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(DELETED_KEY, JSON.stringify(deletedIds));
+        } catch (e) {
+          console.error(e);
+        }
+      }, [deletedIds]);
 
       const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.startsWith('http'));
 
@@ -378,35 +418,48 @@
         let isMounted = true;
         const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, '')}/rooms/${encodeURIComponent(syncCode)}.json`;
 
-        const pullFromCloud = async () => {
+        const syncWithCloud = async () => {
           try {
             const res = await fetch(dbUrl);
             if (!res.ok) throw new Error('Fetch failed');
             const data = await res.json();
-            if (isMounted) {
-              setCloudStatus('connected');
-              if (data && Array.isArray(data.tasks)) {
-                setTasks((prev) => {
-                  const prevMax = Math.max(0, ...prev.map((t) => t.updatedAt || 0));
-                  const cloudMax = Math.max(0, ...data.tasks.map((t) => t.updatedAt || 0));
-                  return cloudMax > prevMax ? data.tasks : prev;
-                });
+            if (!isMounted) return;
+            setCloudStatus('connected');
+
+            const cloudTasks = data && Array.isArray(data.tasks) ? data.tasks : [];
+            const cloudDeleted = data && Array.isArray(data.deletedIds) ? data.deletedIds : [];
+            const allDeleted = Array.from(new Set([...deletedIds, ...cloudDeleted]));
+
+            setDeletedIds(allDeleted);
+            setTasks((prev) => {
+              const merged = mergeTaskLists(prev, cloudTasks, allDeleted);
+              const prevJson = JSON.stringify(prev);
+              const mergedJson = JSON.stringify(merged);
+              const cloudJson = JSON.stringify(cloudTasks);
+
+              if (mergedJson !== cloudJson) {
+                fetch(dbUrl, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ tasks: merged, deletedIds: allDeleted, updatedAt: Date.now() })
+                }).catch(() => {});
               }
-            }
+              return prevJson !== mergedJson ? merged : prev;
+            });
           } catch {
             if (isMounted) setCloudStatus('error');
           }
         };
 
-        pullFromCloud();
-        const timer = setInterval(pullFromCloud, 4000);
+        syncWithCloud();
+        const timer = setInterval(syncWithCloud, 4000);
         return () => {
           isMounted = false;
           clearInterval(timer);
         };
       }, [hasFirebase, syncCode]);
 
-      const pushToCloud = async (nextTasks, codeOverride) => {
+      const pushToCloud = async (nextTasks, nextDeletedIds = deletedIds, codeOverride) => {
         const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
         if (!hasFirebase || !targetCode) return;
         const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, '')}/rooms/${encodeURIComponent(targetCode)}.json`;
@@ -414,7 +467,7 @@
           await fetch(dbUrl, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tasks: nextTasks, updatedAt: Date.now() })
+            body: JSON.stringify({ tasks: nextTasks, deletedIds: nextDeletedIds, updatedAt: Date.now() })
           });
           setCloudStatus('connected');
         } catch {
@@ -422,10 +475,11 @@
         }
       };
 
-      const updateTasks = (updater) => {
+      const updateTasks = (updater, nextDeletedOverride) => {
+        const targetDeleted = nextDeletedOverride !== undefined ? nextDeletedOverride : deletedIds;
         setTasks((prev) => {
           const next = typeof updater === 'function' ? updater(prev) : updater;
-          pushToCloud(next);
+          pushToCloud(next, targetDeleted);
           return next;
         });
       };
@@ -445,13 +499,85 @@
         };
       }, [tasks]);
 
-      // --- フィルタリング ---
+      // --- 今日の作業項目（すべてのタスクから dueDate === 今日 を抽出） ---
+      const todayStr = formatDate(new Date());
+
+      const todaySubtasks = useMemo(() => {
+        const items = [];
+        tasks.forEach((task) => {
+          if (categoryFilter !== 'all' && task.category !== categoryFilter) return;
+          (task.subtasks || []).forEach((sub) => {
+            if ((sub.text || '').trim() === '' || sub.dueDate !== todayStr) return;
+            if (statusFilter === 'done' && !sub.done) return;
+            if ((statusFilter === 'todo' || statusFilter === 'in_progress') && sub.done) return;
+            items.push({
+              taskId: task.id,
+              taskTitle: task.title,
+              category: task.category,
+              taskObj: task,
+              subtask: sub
+            });
+          });
+        });
+        return items;
+      }, [tasks, categoryFilter, statusFilter, todayStr]);
+
+      const todaySubtaskCounts = useMemo(() => {
+        let total = 0;
+        let done = 0;
+        tasks.forEach((task) => {
+          if (categoryFilter !== 'all' && task.category !== categoryFilter) return;
+          (task.subtasks || []).forEach((sub) => {
+            if ((sub.text || '').trim() !== '' && sub.dueDate === todayStr) {
+              total += 1;
+              if (sub.done) done += 1;
+            }
+          });
+        });
+        return { total, done };
+      }, [tasks, categoryFilter, todayStr]);
+
+      // --- フィルタリング & セクション分割 ---
       const filteredTasks = useMemo(() => {
         return tasks
           .filter((t) => categoryFilter === 'all' || t.category === categoryFilter)
           .filter((t) => statusFilter === 'all' || t.status === statusFilter)
           .sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || '')));
       }, [tasks, categoryFilter, statusFilter]);
+
+      const groupedTasks = useMemo(() => {
+        const urgent = [];
+        const upcoming = [];
+        const completed = [];
+
+        filteredTasks.forEach((t) => {
+          if (t.status === 'done') {
+            completed.push(t);
+          } else if (t.date && t.date <= todayStr) {
+            urgent.push(t);
+          } else {
+            upcoming.push(t);
+          }
+        });
+
+        return { urgent, upcoming, completed };
+      }, [filteredTasks, todayStr]);
+
+      const toggleExpandCard = (taskId) => {
+        setExpandedTaskIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+      };
+
+      const expandAllCards = (expand) => {
+        if (!expand) {
+          setExpandedTaskIds({});
+          return;
+        }
+        const next = {};
+        filteredTasks.forEach((t) => {
+          next[t.id] = true;
+        });
+        setExpandedTaskIds(next);
+      };
 
       // --- カレンダー用スケジュールマップ ---
       const calendarEventsByDate = useMemo(() => {
@@ -595,7 +721,7 @@
         setFormEndTime('10:00');
         setFormSubtasks([]);
         setNewSubtaskText('');
-        setNewSubtaskDueDate(baseDate);
+        setNewSubtaskDueDate(activeTab === 'today' ? todayStr : baseDate);
         setNewSubtaskAssigneeNote('');
         setNewSubtaskPrepItems('');
         setFormMemo('');
@@ -660,7 +786,7 @@
           : formStatus;
 
         const payload = {
-          id: editingTask ? editingTask.id : 'task-' + Date.now(),
+          id: editingTask ? editingTask.id : 'task-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
           title: formTitle.trim(),
           category: formCategory,
           status: finalStatus,
@@ -685,7 +811,9 @@
       };
 
       const handleDeleteTask = (id) => {
-        updateTasks((prev) => prev.filter((t) => t.id !== id));
+        const nextDeleted = Array.from(new Set([...deletedIds, id]));
+        setDeletedIds(nextDeleted);
+        updateTasks((prev) => prev.filter((t) => t.id !== id), nextDeleted);
         setIsModalOpen(false);
         showToast('削除しました');
       };
@@ -722,25 +850,13 @@
         );
       };
 
-      const bumpProgressQuick = (task) => {
-        const nextProgress = task.progress >= 100 ? 0 : Math.min(100, task.progress + 25);
-        const nextStatus = nextProgress === 100 ? 'done' : nextProgress === 0 ? 'todo' : 'in_progress';
-        updateTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? { ...t, progress: nextProgress, status: nextStatus, updatedAt: Date.now() }
-              : t
-          )
-        );
-      };
-
       // 同期コード・データ引き継ぎ
       const generateNewSyncCode = () => {
         const code = String(Math.floor(100000 + Math.random() * 900000));
         setSyncCode(code);
         setInputSyncCode(code);
         localStorage.setItem(SYNC_CODE_KEY, code);
-        pushToCloud(tasks, code);
+        pushToCloud(tasks, deletedIds, code);
         showToast(`同期コード「${code}」を発行しました`);
       };
 
@@ -791,6 +907,203 @@
       const modalDoneCount = formSubtasks.filter((s) => (s.text || '').trim() !== '' && s.done).length;
       const modalTotalCount = formSubtasks.filter((s) => (s.text || '').trim() !== '').length;
 
+      // スッキリ整理されたタスクカード描画関数
+      const renderTaskCard = (task) => {
+        const isWork = task.category === 'work';
+        const subtasks = task.subtasks || [];
+        const attachments = task.attachments || [];
+        const hasDetails = subtasks.length > 0 || Boolean(task.memo) || attachments.length > 0;
+        const isExpanded = Boolean(expandedTaskIds[task.id]);
+        const doneSubCount = subtasks.filter((s) => s.done).length;
+        const isOverdue = task.status !== 'done' && task.date && task.date < todayStr;
+        const isToday = task.status !== 'done' && task.date === todayStr;
+
+        return (
+          <div
+            key={task.id}
+            className={`bg-white rounded-2xl border transition overflow-hidden ${
+              task.status === 'done'
+                ? 'border-slate-200/80 bg-slate-50/60'
+                : isOverdue
+                ? 'border-rose-300 shadow-xs'
+                : 'border-slate-200 hover:border-indigo-300 shadow-xs'
+            }`}
+          >
+            <div className="p-3.5 sm:p-4">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                      isWork ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    <Icon name={isWork ? 'briefcase' : 'home'} className="w-3 h-3" />
+                    {isWork ? '仕事' : '個人'}
+                  </span>
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                      isOverdue
+                        ? 'bg-rose-50 text-rose-700'
+                        : isToday
+                        ? 'bg-amber-50 text-amber-800'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    <Icon name="clock" className="w-3 h-3" />
+                    {isOverdue ? `期限超過 (${task.date})` : isToday ? `今日 (${task.startTime})` : `${task.date}`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <a
+                    href={buildGoogleCalendarUrl(task)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Googleカレンダーに追加"
+                    className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
+                  >
+                    <Icon name="calendar" className="w-4 h-4" />
+                  </a>
+                  <button
+                    onClick={() => openEditModal(task)}
+                    title="編集"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                  >
+                    <Icon name="edit" className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <h3
+                onClick={() => openEditModal(task)}
+                className={`text-[15px] font-bold leading-snug cursor-pointer mb-2.5 ${
+                  task.status === 'done' ? 'line-through text-slate-400' : 'text-slate-900'
+                }`}
+              >
+                {task.title}
+              </h3>
+
+              <div className="flex items-center gap-2.5 mb-3">
+                <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      task.status === 'done' ? 'bg-emerald-500' : isWork ? 'bg-blue-600' : 'bg-emerald-600'
+                    }`}
+                    style={{ width: `${task.progress}%` }}
+                  />
+                </div>
+                <span className="text-xs font-extrabold text-slate-800 w-9 text-right">{task.progress}%</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex bg-slate-100 p-0.5 rounded-lg">
+                  {[
+                    { id: 'todo', label: '未着手' },
+                    { id: 'in_progress', label: '進行中' },
+                    { id: 'done', label: '完了' }
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => changeStatusQuick(task, st.id)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition ${
+                        task.status === st.id
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                {hasDetails && (
+                  <button
+                    type="button"
+                    onClick={() => toggleExpandCard(task.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 text-[11px] font-bold transition"
+                  >
+                    <span>
+                      {subtasks.length > 0 ? `作業 ${doneSubCount}/${subtasks.length}` : 'メモ・添付'}
+                      {attachments.length > 0 ? ` 📎${attachments.length}` : ''}
+                    </span>
+                    <Icon name={isExpanded ? 'chevronUp' : 'chevronDown'} className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {hasDetails && isExpanded && (
+              <div className="px-3.5 sm:px-4 pb-3.5 pt-2.5 bg-slate-50/90 border-t border-slate-100 space-y-2.5">
+                {subtasks.length > 0 && (
+                  <div className="space-y-1.5">
+                    {subtasks.map((sub) => (
+                      <label
+                        key={sub.id}
+                        className="flex items-start gap-2 text-xs cursor-pointer select-none bg-white p-2 rounded-xl border border-slate-200/70"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(sub.done)}
+                          onChange={() => toggleCardSubtask(task, sub.id)}
+                          className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className={sub.done ? 'line-through text-slate-400' : 'text-slate-800 font-semibold'}>
+                            {sub.text}
+                          </div>
+                          {(sub.dueDate || sub.assigneeNote || sub.prepItems) && (
+                            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                              {sub.dueDate && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                                  期日: {sub.dueDate}
+                                </span>
+                              )}
+                              {sub.assigneeNote && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
+                                  担当: {sub.assigneeNote}
+                                </span>
+                              )}
+                              {sub.prepItems && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-medium">
+                                  準備: {sub.prepItems}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {task.memo && (
+                  <p className="text-xs text-slate-600 whitespace-pre-line bg-white p-2.5 rounded-xl border border-slate-200/70">
+                    {task.memo}
+                  </p>
+                )}
+
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((att) => (
+                      <button
+                        key={att.id}
+                        type="button"
+                        onClick={() => setPreviewAttachment(att)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-[11px] font-semibold"
+                      >
+                        <Icon name="paperclip" className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[160px]">{att.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      };
+
       return (
         <div className="min-h-screen flex flex-col pb-24 md:pb-10">
           {toast && (
@@ -800,16 +1113,13 @@
           )}
 
           {/* ヘッダー */}
-          <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
-            <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
+          <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+            <div className="max-w-5xl mx-auto px-4 h-13 py-2 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm">
+                <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-2xs">
                   <Icon name="calendar" className="w-4 h-4" />
                 </div>
-                <div>
-                  <h1 className="text-base font-bold text-slate-900 leading-tight">仕事・プライベート進捗</h1>
-                  <p className="text-[11px] text-slate-500 hidden sm:block">Googleカレンダー共有・リアルタイム進捗管理</p>
-                </div>
+                <h1 className="text-base font-extrabold text-slate-900">進捗管理</h1>
               </div>
 
               <div className="flex items-center gap-2">
@@ -818,14 +1128,14 @@
                     setInputSyncCode(syncCode);
                     setIsSyncModalOpen(true);
                   }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
                     cloudStatus === 'connected'
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
                   }`}
                 >
                   <Icon name="cloud" className="w-3.5 h-3.5" />
-                  <span>{cloudStatus === 'connected' ? '同期中' : 'PC・iPhone同期'}</span>
+                  <span>{cloudStatus === 'connected' ? '同期中' : '同期設定'}</span>
                 </button>
 
                 <button
@@ -833,61 +1143,61 @@
                     exportTasksToICS(filteredTasks);
                     showToast('Googleカレンダー用(.ics)ファイルを出力しました');
                   }}
-                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                  className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
                 >
                   <Icon name="download" className="w-3.5 h-3.5" />
-                  <span>.ics一括出力</span>
+                  <span>.ics出力</span>
                 </button>
 
                 <button
                   onClick={() => openCreateModal()}
-                  className="hidden md:flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm"
+                  className="hidden md:flex items-center gap-1 px-4 py-1.5 rounded-full text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-2xs"
                 >
                   <Icon name="plus" className="w-4 h-4" />
-                  <span>タスク追加</span>
+                  <span>新規追加</span>
                 </button>
               </div>
             </div>
           </header>
 
           {/* メインコンテンツ */}
-          <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-4 space-y-5">
-            {/* サマリーカード */}
-            <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
+          <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-3.5 space-y-4">
+            {/* コンパクトな進捗ダッシュボード */}
+            <section className="grid grid-cols-3 gap-2 sm:gap-3">
               <button
                 onClick={() => setCategoryFilter('all')}
-                className={`text-left p-3 sm:p-4 rounded-2xl border transition ${
+                className={`text-left px-3 py-2.5 rounded-2xl border transition ${
                   categoryFilter === 'all'
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
                     : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-semibold opacity-80">全体進捗</span>
-                  <span className="text-xs font-bold">{stats.all.done}/{stats.all.total}件</span>
+                <div className="flex items-center justify-between text-[11px] font-bold opacity-80">
+                  <span>すべて</span>
+                  <span>{stats.all.done}/{stats.all.total}</span>
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold">{stats.all.avg}%</div>
-                <div className="w-full h-1.5 rounded-full bg-slate-200/30 mt-2 overflow-hidden">
+                <div className="flex items-baseline justify-between mt-0.5">
+                  <span className="text-lg sm:text-xl font-extrabold">{stats.all.avg}%</span>
+                </div>
+                <div className="w-full h-1 rounded-full bg-slate-300/30 mt-1.5 overflow-hidden">
                   <div className="h-full bg-indigo-400 rounded-full transition-all" style={{ width: `${stats.all.avg}%` }} />
                 </div>
               </button>
 
               <button
                 onClick={() => setCategoryFilter('work')}
-                className={`text-left p-3 sm:p-4 rounded-2xl border transition ${
+                className={`text-left px-3 py-2.5 rounded-2xl border transition ${
                   categoryFilter === 'work'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-md'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                     : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-semibold flex items-center gap-1">
-                    <Icon name="briefcase" className="w-3.5 h-3.5" /> 仕事
-                  </span>
-                  <span className="text-xs font-bold">{stats.work.done}/{stats.work.total}</span>
+                <div className="flex items-center justify-between text-[11px] font-bold opacity-90">
+                  <span className="flex items-center gap-1"><Icon name="briefcase" className="w-3 h-3" /> 仕事</span>
+                  <span>{stats.work.done}/{stats.work.total}</span>
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold">{stats.work.avg}%</div>
-                <div className="w-full h-1.5 rounded-full bg-blue-200/40 mt-2 overflow-hidden">
+                <div className="text-lg sm:text-xl font-extrabold mt-0.5">{stats.work.avg}%</div>
+                <div className="w-full h-1 rounded-full bg-blue-200/40 mt-1.5 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${categoryFilter === 'work' ? 'bg-white' : 'bg-blue-600'}`}
                     style={{ width: `${stats.work.avg}%` }}
@@ -897,20 +1207,18 @@
 
               <button
                 onClick={() => setCategoryFilter('private')}
-                className={`text-left p-3 sm:p-4 rounded-2xl border transition ${
+                className={`text-left px-3 py-2.5 rounded-2xl border transition ${
                   categoryFilter === 'private'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-md'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                     : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-300'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-semibold flex items-center gap-1">
-                    <Icon name="home" className="w-3.5 h-3.5" /> 個人
-                  </span>
-                  <span className="text-xs font-bold">{stats.private.done}/{stats.private.total}</span>
+                <div className="flex items-center justify-between text-[11px] font-bold opacity-90">
+                  <span className="flex items-center gap-1"><Icon name="home" className="w-3 h-3" /> 個人</span>
+                  <span>{stats.private.done}/{stats.private.total}</span>
                 </div>
-                <div className="text-xl sm:text-2xl font-extrabold">{stats.private.avg}%</div>
-                <div className="w-full h-1.5 rounded-full bg-emerald-200/40 mt-2 overflow-hidden">
+                <div className="text-lg sm:text-xl font-extrabold mt-0.5">{stats.private.avg}%</div>
+                <div className="w-full h-1 rounded-full bg-emerald-200/40 mt-1.5 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${categoryFilter === 'private' ? 'bg-white' : 'bg-emerald-600'}`}
                     style={{ width: `${stats.private.avg}%` }}
@@ -919,9 +1227,9 @@
               </button>
             </section>
 
-            {/* フィルター & ビュー切替 */}
+            {/* フィルターバー & タブ切替 */}
             <section className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto">
                 {[
                   { id: 'all', label: 'すべて' },
                   { id: 'todo', label: '未着手' },
@@ -931,7 +1239,7 @@
                   <button
                     key={st.id}
                     onClick={() => setStatusFilter(st.id)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                    className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition ${
                       statusFilter === st.id
                         ? 'bg-slate-800 text-white'
                         : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
@@ -942,29 +1250,166 @@
                 ))}
               </div>
 
-              <div className="hidden md:flex items-center bg-slate-200/70 p-1 rounded-xl">
-                <button
-                  onClick={() => setActiveTab('list')}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
-                    activeTab === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  <Icon name="list" className="w-3.5 h-3.5" /> リスト表示
-                </button>
-                <button
-                  onClick={() => setActiveTab('calendar')}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
-                    activeTab === 'calendar' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  <Icon name="calendar" className="w-3.5 h-3.5" /> カレンダー表示
-                </button>
+              <div className="flex items-center gap-2">
+                {activeTab === 'list' && filteredTasks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const anyOpen = Object.values(expandedTaskIds).some(Boolean);
+                      expandAllCards(!anyOpen);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
+                  >
+                    {Object.values(expandedTaskIds).some(Boolean) ? '詳細を閉じる' : '詳細を開く'}
+                  </button>
+                )}
+
+                <div className="hidden md:flex items-center bg-slate-200/70 p-0.5 rounded-xl">
+                  <button
+                    onClick={() => setActiveTab('today')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                      activeTab === 'today' ? 'bg-white text-amber-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Icon name="sun" className="w-3.5 h-3.5 text-amber-500" />
+                    <span>今日の作業</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px]">
+                      {todaySubtaskCounts.done}/{todaySubtaskCounts.total}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('list')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                      activeTab === 'list' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Icon name="list" className="w-3.5 h-3.5" /> タスク一覧
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('calendar')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                      activeTab === 'calendar' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Icon name="calendar" className="w-3.5 h-3.5" /> カレンダー
+                  </button>
+                </div>
               </div>
             </section>
 
-            {/* リスト表示 */}
-            {activeTab === 'list' && (
+            {/* 「今日の作業」タブ表示 */}
+            {activeTab === 'today' && (
               <section className="space-y-3">
+                <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
+                      <Icon name="sun" className="w-4 h-4 text-amber-600" />
+                      <span>今日（{todayStr}）が期日の作業項目</span>
+                    </div>
+                    <p className="text-[11px] text-amber-700 mt-0.5">
+                      すべてのタスクから今日の作業項目を抜き出しています。チェックすると親タスクの進捗も自動更新されます。
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-base font-extrabold text-amber-900">
+                      {todaySubtaskCounts.done}/{todaySubtaskCounts.total}
+                    </span>
+                    <div className="text-[10px] font-bold text-amber-700">完了</div>
+                  </div>
+                </div>
+
+                {todaySubtasks.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
+                    <p className="text-sm font-bold text-slate-600">
+                      今日（{todayStr}）が期日の作業項目はありません
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      タスク編集の「具体的な作業内容」で完了日を今日に設定するとここに表示されます。
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {todaySubtasks.map(({ taskId, taskTitle, category, taskObj, subtask }) => {
+                      const isWork = category === 'work';
+                      return (
+                        <div
+                          key={`${taskId}-${subtask.id}`}
+                          className={`bg-white rounded-2xl border p-3.5 sm:p-4 transition shadow-2xs ${
+                            subtask.done ? 'border-slate-200/80 bg-slate-50/60' : 'border-slate-200 hover:border-amber-300'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(subtask.done)}
+                              onChange={() => toggleCardSubtask(taskObj, subtask.id)}
+                              className="w-5 h-5 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+                            />
+
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                      isWork ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
+                                    }`}
+                                  >
+                                    <Icon name={isWork ? 'briefcase' : 'home'} className="w-3 h-3" />
+                                    {isWork ? '仕事' : '個人'}
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-slate-500 truncate">
+                                    親タスク: {taskTitle}
+                                  </span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(taskObj)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+                                  title="親タスクを編集"
+                                >
+                                  <Icon name="edit" className="w-4 h-4" />
+                                </button>
+                              </div>
+
+                              <div
+                                onClick={() => toggleCardSubtask(taskObj, subtask.id)}
+                                className={`text-sm font-bold cursor-pointer ${
+                                  subtask.done ? 'line-through text-slate-400' : 'text-slate-900'
+                                }`}
+                              >
+                                {subtask.text}
+                              </div>
+
+                              {(subtask.assigneeNote || subtask.prepItems) && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                                  {subtask.assigneeNote && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-medium">
+                                      <Icon name="user" className="w-3 h-3 text-indigo-500" />
+                                      {subtask.assigneeNote}
+                                    </span>
+                                  )}
+                                  {subtask.prepItems && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 font-medium">
+                                      <Icon name="bag" className="w-3 h-3 text-amber-600" />
+                                      準備: {subtask.prepItems}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* セクション整理されたリスト表示 */}
+            {activeTab === 'list' && (
+              <section className="space-y-5">
                 {filteredTasks.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
                     <p className="text-sm text-slate-500 mb-3">該当するタスクがありません</p>
@@ -976,196 +1421,64 @@
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {filteredTasks.map((task) => {
-                      const isWork = task.category === 'work';
-                      const subtasks = task.subtasks || [];
-                      const attachments = task.attachments || [];
-                      return (
-                        <div
-                          key={task.id}
-                          className={`bg-white rounded-2xl border p-4 shadow-sm transition ${
-                            task.status === 'done' ? 'border-slate-200 opacity-90' : 'border-slate-200 hover:border-indigo-300'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2 mb-2">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                                  isWork ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
-                                }`}
-                              >
-                                <Icon name={isWork ? 'briefcase' : 'home'} className="w-3 h-3" />
-                                {isWork ? '仕事' : 'プライベート'}
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-xs text-slate-500 font-medium">
-                                <Icon name="clock" className="w-3.5 h-3.5" />
-                                完了日: {task.date} ({task.startTime}〜{task.endTime})
-                              </span>
-                            </div>
-
-                            <button
-                              onClick={() => openEditModal(task)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                              aria-label="編集"
-                            >
-                              <Icon name="edit" className="w-4 h-4" />
-                            </button>
-                          </div>
-
-                          <h3
-                            onClick={() => openEditModal(task)}
-                            className={`text-base font-bold mb-2 cursor-pointer ${
-                              task.status === 'done' ? 'line-through text-slate-400' : 'text-slate-900'
-                            }`}
-                          >
-                            {task.title}
-                          </h3>
-
-                          {/* カード内サブタスクチェックリスト */}
-                          {subtasks.length > 0 && (
-                            <div className="mb-3 space-y-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100">
-                              {subtasks.map((sub) => (
-                                <label
-                                  key={sub.id}
-                                  className="flex items-start gap-2.5 text-xs cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-100"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(sub.done)}
-                                    onChange={() => toggleCardSubtask(task, sub.id)}
-                                    className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
-                                  />
-                                  <div className="flex-1 min-w-0 space-y-1">
-                                    <div className={sub.done ? 'line-through text-slate-400' : 'text-slate-800 font-semibold'}>
-                                      {sub.text}
-                                    </div>
-                                    {(sub.dueDate || sub.assigneeNote || sub.prepItems) && (
-                                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                        {sub.dueDate && (
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                                            <Icon name="calendar" className="w-3 h-3 text-slate-500" />
-                                            {sub.dueDate}
-                                          </span>
-                                        )}
-                                        {sub.assigneeNote && (
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-                                            <Icon name="user" className="w-3 h-3 text-indigo-500" />
-                                            {sub.assigneeNote}
-                                          </span>
-                                        )}
-                                        {sub.prepItems && (
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-medium">
-                                            <Icon name="bag" className="w-3 h-3 text-amber-600" />
-                                            準備: {sub.prepItems}
-                                          </span>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* 補足・メモ */}
-                          {task.memo && (
-                            <p className="text-xs text-slate-600 whitespace-pre-line mb-2">{task.memo}</p>
-                          )}
-
-                          {/* カード内添付ファイル一覧 */}
-                          {attachments.length > 0 && (
-                            <div className="mb-3 flex flex-wrap gap-1.5">
-                              {attachments.map((att) => (
-                                <button
-                                  key={att.id}
-                                  type="button"
-                                  onClick={() => setPreviewAttachment(att)}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-[11px] font-semibold transition"
-                                >
-                                  <Icon name="paperclip" className="w-3 h-3 shrink-0" />
-                                  <span className="truncate max-w-[160px]">{att.name}</span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* 進捗バー */}
-                          <div className="mb-3">
-                            <div className="flex items-center justify-between text-xs mb-1">
-                              <span className="font-semibold text-slate-600">
-                                進捗率 {subtasks.length > 0 ? `(${subtasks.filter((s) => s.done).length}/${subtasks.length}完了)` : ''}
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <span className="font-extrabold text-slate-900">{task.progress}%</span>
-                                {subtasks.length === 0 && (
-                                  <button
-                                    onClick={() => bumpProgressQuick(task)}
-                                    className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[11px] hover:bg-indigo-100"
-                                  >
-                                    +25%
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  task.status === 'done'
-                                    ? 'bg-emerald-500'
-                                    : isWork
-                                    ? 'bg-blue-600'
-                                    : 'bg-emerald-600'
-                                }`}
-                                style={{ width: `${task.progress}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* ステータス ＆ Googleカレンダー */}
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                            <div className="flex bg-slate-100 p-0.5 rounded-xl">
-                              {[
-                                { id: 'todo', label: '未着手' },
-                                { id: 'in_progress', label: '進行中' },
-                                { id: 'done', label: '完了' }
-                              ].map((st) => (
-                                <button
-                                  key={st.id}
-                                  onClick={() => changeStatusQuick(task, st.id)}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                                    task.status === st.id
-                                      ? 'bg-white text-slate-900 shadow-sm'
-                                      : 'text-slate-500 hover:text-slate-800'
-                                  }`}
-                                >
-                                  {st.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <a
-                              href={buildGoogleCalendarUrl(task)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold hover:bg-amber-100"
-                            >
-                              <Icon name="calendar" className="w-3.5 h-3.5 text-amber-600" />
-                              <span>Googleカレンダー</span>
-                              <Icon name="external" className="w-3 h-3 opacity-70" />
-                            </a>
-                          </div>
+                  <>
+                    {groupedTasks.urgent.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2 px-1">
+                          <span className="w-2 h-2 rounded-full bg-rose-500" />
+                          <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
+                            本日期限・期限超過（{groupedTasks.urgent.length}件）
+                          </h2>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {groupedTasks.urgent.map(renderTaskCard)}
+                        </div>
+                      </div>
+                    )}
+
+                    {groupedTasks.upcoming.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2 px-1">
+                          <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                          <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
+                            今後の予定（{groupedTasks.upcoming.length}件）
+                          </h2>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {groupedTasks.upcoming.map(renderTaskCard)}
+                        </div>
+                      </div>
+                    )}
+
+                    {groupedTasks.completed.length > 0 && (
+                      <div className="space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowCompletedSection((v) => !v)}
+                          className="flex items-center justify-between w-full px-2 py-1.5 rounded-xl bg-slate-200/60 hover:bg-slate-200 text-xs font-extrabold text-slate-600 transition"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            完了済み（{groupedTasks.completed.length}件）
+                          </span>
+                          <Icon name={showCompletedSection ? 'chevronUp' : 'chevronDown'} className="w-4 h-4" />
+                        </button>
+
+                        {showCompletedSection && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {groupedTasks.completed.map(renderTaskCard)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
             )}
 
             {/* カレンダー表示 */}
             {activeTab === 'calendar' && (
-              <section className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <section className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -1219,7 +1532,7 @@
                   {calendarDays.map((dateStr, idx) => {
                     if (!dateStr) return <div key={`empty-${idx}`} className="min-h-[88px] bg-slate-50/50 rounded-xl" />;
                     const dayItems = calendarEventsByDate[dateStr] || [];
-                    const isToday = dateStr === formatDate(new Date());
+                    const isToday = dateStr === todayStr;
                     return (
                       <div
                         key={dateStr}
@@ -1293,10 +1606,20 @@
 
           {/* スマホ下部固定ナビゲーション */}
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 bottom-nav-safe">
-            <div className="grid grid-cols-3 items-center h-16 px-2">
+            <div className="grid grid-cols-4 items-center h-16 px-1">
+              <button
+                onClick={() => setActiveTab('today')}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                  activeTab === 'today' ? 'text-amber-600' : 'text-slate-400'
+                }`}
+              >
+                <Icon name="sun" className="w-5 h-5" />
+                <span>今日の作業</span>
+              </button>
+
               <button
                 onClick={() => setActiveTab('list')}
-                className={`flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
                   activeTab === 'list' ? 'text-indigo-600' : 'text-slate-400'
                 }`}
               >
@@ -1307,7 +1630,7 @@
               <div className="flex justify-center">
                 <button
                   onClick={() => openCreateModal()}
-                  className="w-12 h-12 -mt-4 rounded-full bg-indigo-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
+                  className="w-11 h-11 -mt-3 rounded-full bg-indigo-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
                   aria-label="タスク追加"
                 >
                   <Icon name="plus" className="w-6 h-6" />
@@ -1316,7 +1639,7 @@
 
               <button
                 onClick={() => setActiveTab('calendar')}
-                className={`flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
                   activeTab === 'calendar' ? 'text-indigo-600' : 'text-slate-400'
                 }`}
               >
@@ -1553,7 +1876,6 @@
                                   onClick={() => moveFormSubtask(idx, -1)}
                                   disabled={idx === 0}
                                   className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                                  title="上へ移動"
                                 >
                                   <Icon name="chevronUp" className="w-4 h-4" />
                                 </button>
@@ -1562,7 +1884,6 @@
                                   onClick={() => moveFormSubtask(idx, 1)}
                                   disabled={idx === formSubtasks.length - 1}
                                   className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                                  title="下へ移動"
                                 >
                                   <Icon name="chevronDown" className="w-4 h-4" />
                                 </button>
@@ -1570,7 +1891,6 @@
                                   type="button"
                                   onClick={() => removeFormSubtask(sub.id)}
                                   className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                                  title="削除"
                                 >
                                   <Icon name="x" className="w-4 h-4" />
                                 </button>
@@ -1703,7 +2023,6 @@
                                   type="button"
                                   onClick={() => downloadAttachment(att)}
                                   className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
-                                  title="ダウンロード"
                                 >
                                   <Icon name="download" className="w-3.5 h-3.5" />
                                 </button>
@@ -1711,7 +2030,6 @@
                                   type="button"
                                   onClick={() => removeFormAttachment(att.id)}
                                   className="p-1 rounded-lg text-rose-500 hover:bg-rose-50"
-                                  title="添付を削除"
                                 >
                                   <Icon name="x" className="w-3.5 h-3.5" />
                                 </button>
@@ -1763,7 +2081,7 @@
 
                     <button
                       type="submit"
-                      className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 shadow-sm"
+                      className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 shadow-2xs"
                     >
                       保存する
                     </button>
