@@ -104,6 +104,26 @@
       return Array.from(map.values());
     };
 
+    // 日課ID単位で最新データを統合（マージ）する関数
+    const mergeHabitLists = (localList, cloudList, deletedHabitIds = []) => {
+      const deletedSet = new Set(deletedHabitIds || []);
+      const map = new Map();
+      (localList || []).forEach((h) => {
+        if (h && h.id && !deletedSet.has(h.id)) {
+          map.set(h.id, h);
+        }
+      });
+      (cloudList || []).forEach((h) => {
+        if (h && h.id && !deletedSet.has(h.id)) {
+          const existing = map.get(h.id);
+          if (!existing || (h.updatedAt || 0) > (existing.updatedAt || 0)) {
+            map.set(h.id, h);
+          }
+        }
+      });
+      return Array.from(map.values());
+    };
+
     // --- シンプルなSVGアイコンコンポーネント ---
     const Icon = ({ name, className = "w-5 h-5" }) => {
       const icons = {
@@ -111,6 +131,7 @@
         home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></>,
         calendar: <><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></>,
         sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></>,
+        repeat: <><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></>,
         plus: <><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></>,
         check: <><polyline points="20 6 9 17 4 12"/></>,
         clock: <><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></>,
@@ -174,14 +195,38 @@
       return { progress, status };
     };
 
-    // --- サンプル初期データ ---
+    // --- 初期サンプルデータ ---
+    const INITIAL_HABITS = [
+      {
+        id: 'habit-1',
+        title: '朝のストレッチ・水分補給',
+        category: 'private',
+        completedDates: [],
+        updatedAt: Date.now()
+      },
+      {
+        id: 'habit-2',
+        title: '業務タスク・メールの優先順位確認',
+        category: 'work',
+        completedDates: [],
+        updatedAt: Date.now()
+      },
+      {
+        id: 'habit-3',
+        title: 'ランニングまたはウォーキング',
+        category: 'private',
+        completedDates: [],
+        updatedAt: Date.now()
+      }
+    ];
+
     const INITIAL_TASKS = [
       {
         id: 'task-1',
         title: '月次レポート・資料作成',
         category: 'work',
         status: 'in_progress',
-        progress: 67,
+        progress: 33,
         date: getOffsetDate(2),
         startTime: '10:00',
         endTime: '11:30',
@@ -215,8 +260,8 @@
         id: 'task-3',
         title: '週末のトレーニング・ランニング',
         category: 'private',
-        status: 'in_progress',
-        progress: 50,
+        status: 'todo',
+        progress: 0,
         date: getWeekendDate(),
         startTime: '08:30',
         endTime: '10:00',
@@ -322,20 +367,31 @@
     // メインアプリケーション
     // =========================================================================
     function App() {
-      const STORAGE_KEY = 'wp_progress_tasks_v6';
+      const STORAGE_KEY = 'wp_progress_tasks_v7';
+      const HABITS_KEY = 'wp_progress_habits_v1';
       const DELETED_KEY = 'wp_progress_deleted_v1';
+      const DELETED_HABITS_KEY = 'wp_progress_deleted_habits_v1';
       const SYNC_CODE_KEY = 'wp_progress_sync_code_v1';
 
       const [tasks, setTasks] = useState(() => {
         try {
           const saved =
             localStorage.getItem(STORAGE_KEY) ||
+            localStorage.getItem('wp_progress_tasks_v6') ||
             localStorage.getItem('wp_progress_tasks_v5') ||
-            localStorage.getItem('wp_progress_tasks_v4') ||
-            localStorage.getItem('wp_progress_tasks_v3');
+            localStorage.getItem('wp_progress_tasks_v4');
           return saved ? JSON.parse(saved) : INITIAL_TASKS;
         } catch {
           return INITIAL_TASKS;
+        }
+      });
+
+      const [habits, setHabits] = useState(() => {
+        try {
+          const saved = localStorage.getItem(HABITS_KEY);
+          return saved ? JSON.parse(saved) : INITIAL_HABITS;
+        } catch {
+          return INITIAL_HABITS;
         }
       });
 
@@ -348,11 +404,23 @@
         }
       });
 
+      const [deletedHabitIds, setDeletedHabitIds] = useState(() => {
+        try {
+          const saved = localStorage.getItem(DELETED_HABITS_KEY);
+          return saved ? JSON.parse(saved) : [];
+        } catch {
+          return [];
+        }
+      });
+
       const [categoryFilter, setCategoryFilter] = useState('all');
       const [statusFilter, setStatusFilter] = useState('all');
       const [activeTab, setActiveTab] = useState('today'); // 'today' | 'list' | 'calendar'
       const [expandedTaskIds, setExpandedTaskIds] = useState({});
       const [showCompletedSection, setShowCompletedSection] = useState(true);
+      const [isHabitManageOpen, setIsHabitManageOpen] = useState(false);
+      const [newHabitTitle, setNewHabitTitle] = useState('');
+      const [newHabitCategory, setNewHabitCategory] = useState('private');
 
       const [calendarMonth, setCalendarMonth] = useState(() => {
         const now = new Date();
@@ -386,6 +454,8 @@
       const [formMemo, setFormMemo] = useState('');
       const [formAttachments, setFormAttachments] = useState([]);
 
+      const todayStr = formatDate(new Date());
+
       const showToast = (msg) => {
         setToast(msg);
         setTimeout(() => setToast(null), 2800);
@@ -401,14 +471,52 @@
 
       useEffect(() => {
         try {
-          localStorage.setItem(DELETED_KEY, JSON.stringify(deletedIds));
+          localStorage.setItem(HABITS_KEY, JSON.stringify(habits));
         } catch (e) {
           console.error(e);
         }
-      }, [deletedIds]);
+      }, [habits]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(DELETED_KEY, JSON.stringify(deletedIds));
+          localStorage.setItem(DELETED_HABITS_KEY, JSON.stringify(deletedHabitIds));
+        } catch (e) {
+          console.error(e);
+        }
+      }, [deletedIds, deletedHabitIds]);
 
       const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.startsWith('http'));
 
+      const pushToCloud = async (
+        nextTasks = tasks,
+        nextHabits = habits,
+        nextDeletedIds = deletedIds,
+        nextDeletedHabitIds = deletedHabitIds,
+        codeOverride
+      ) => {
+        const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
+        if (!hasFirebase || !targetCode) return;
+        const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, '')}/rooms/${encodeURIComponent(targetCode)}.json`;
+        try {
+          await fetch(dbUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tasks: nextTasks,
+              habits: nextHabits,
+              deletedIds: nextDeletedIds,
+              deletedHabitIds: nextDeletedHabitIds,
+              updatedAt: Date.now()
+            })
+          });
+          setCloudStatus('connected');
+        } catch {
+          setCloudStatus('error');
+        }
+      };
+
+      // クラウド同期
       useEffect(() => {
         if (!hasFirebase || !syncCode) {
           setCloudStatus('local');
@@ -427,25 +535,27 @@
             setCloudStatus('connected');
 
             const cloudTasks = data && Array.isArray(data.tasks) ? data.tasks : [];
+            const cloudHabits = data && Array.isArray(data.habits) ? data.habits : null;
             const cloudDeleted = data && Array.isArray(data.deletedIds) ? data.deletedIds : [];
+            const cloudDeletedHabits = data && Array.isArray(data.deletedHabitIds) ? data.deletedHabitIds : [];
+
             const allDeleted = Array.from(new Set([...deletedIds, ...cloudDeleted]));
+            const allDeletedHabits = Array.from(new Set([...deletedHabitIds, ...cloudDeletedHabits]));
 
             setDeletedIds(allDeleted);
+            setDeletedHabitIds(allDeletedHabits);
+
             setTasks((prev) => {
               const merged = mergeTaskLists(prev, cloudTasks, allDeleted);
-              const prevJson = JSON.stringify(prev);
-              const mergedJson = JSON.stringify(merged);
-              const cloudJson = JSON.stringify(cloudTasks);
-
-              if (mergedJson !== cloudJson) {
-                fetch(dbUrl, {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ tasks: merged, deletedIds: allDeleted, updatedAt: Date.now() })
-                }).catch(() => {});
-              }
-              return prevJson !== mergedJson ? merged : prev;
+              return JSON.stringify(prev) !== JSON.stringify(merged) ? merged : prev;
             });
+
+            if (cloudHabits) {
+              setHabits((prev) => {
+                const mergedH = mergeHabitLists(prev, cloudHabits, allDeletedHabits);
+                return JSON.stringify(prev) !== JSON.stringify(mergedH) ? mergedH : prev;
+              });
+            }
           } catch {
             if (isMounted) setCloudStatus('error');
           }
@@ -459,29 +569,72 @@
         };
       }, [hasFirebase, syncCode]);
 
-      const pushToCloud = async (nextTasks, nextDeletedIds = deletedIds, codeOverride) => {
-        const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
-        if (!hasFirebase || !targetCode) return;
-        const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, '')}/rooms/${encodeURIComponent(targetCode)}.json`;
-        try {
-          await fetch(dbUrl, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tasks: nextTasks, deletedIds: nextDeletedIds, updatedAt: Date.now() })
-          });
-          setCloudStatus('connected');
-        } catch {
-          setCloudStatus('error');
-        }
-      };
-
       const updateTasks = (updater, nextDeletedOverride) => {
         const targetDeleted = nextDeletedOverride !== undefined ? nextDeletedOverride : deletedIds;
         setTasks((prev) => {
           const next = typeof updater === 'function' ? updater(prev) : updater;
-          pushToCloud(next, targetDeleted);
+          pushToCloud(next, habits, targetDeleted, deletedHabitIds);
           return next;
         });
+      };
+
+      const updateHabits = (updater, nextDeletedHabitOverride) => {
+        const targetDeletedH = nextDeletedHabitOverride !== undefined ? nextDeletedHabitOverride : deletedHabitIds;
+        setHabits((prev) => {
+          const next = typeof updater === 'function' ? updater(prev) : updater;
+          pushToCloud(tasks, next, deletedIds, targetDeletedH);
+          return next;
+        });
+      };
+
+      // --- 毎日の日課（進捗率・達成操作） ---
+      const filteredHabits = useMemo(() => {
+        return habits.filter((h) => categoryFilter === 'all' || h.category === categoryFilter);
+      }, [habits, categoryFilter]);
+
+      const habitProgressInfo = useMemo(() => {
+        const list = filteredHabits;
+        const total = list.length;
+        const done = list.filter((h) => (h.completedDates || []).includes(todayStr)).length;
+        const percent = total === 0 ? 0 : Math.round((done / total) * 100);
+        return { total, done, percent };
+      }, [filteredHabits, todayStr]);
+
+      const toggleHabitToday = (habitId) => {
+        updateHabits((prev) =>
+          prev.map((h) => {
+            if (h.id !== habitId) return h;
+            const currentDates = Array.isArray(h.completedDates) ? h.completedDates : [];
+            const exists = currentDates.includes(todayStr);
+            const nextDates = exists
+              ? currentDates.filter((d) => d !== todayStr)
+              : [...currentDates, todayStr];
+            return { ...h, completedDates: nextDates, updatedAt: Date.now() };
+          })
+        );
+      };
+
+      const addHabitItem = (e) => {
+        e.preventDefault();
+        const trimmed = newHabitTitle.trim();
+        if (!trimmed) return;
+        const item = {
+          id: 'habit-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+          title: trimmed,
+          category: categoryFilter === 'private' || categoryFilter === 'work' ? categoryFilter : newHabitCategory,
+          completedDates: [],
+          updatedAt: Date.now()
+        };
+        setNewHabitTitle('');
+        updateHabits((prev) => [...prev, item]);
+        showToast('毎日の日課を追加しました');
+      };
+
+      const deleteHabitItem = (habitId) => {
+        const nextDeletedH = Array.from(new Set([...deletedHabitIds, habitId]));
+        setDeletedHabitIds(nextDeletedH);
+        updateHabits((prev) => prev.filter((h) => h.id !== habitId), nextDeletedH);
+        showToast('日課を削除しました');
       };
 
       // --- 集計統計 ---
@@ -500,8 +653,6 @@
       }, [tasks]);
 
       // --- 今日の作業項目（すべてのタスクから dueDate === 今日 を抽出） ---
-      const todayStr = formatDate(new Date());
-
       const todaySubtasks = useMemo(() => {
         const items = [];
         tasks.forEach((task) => {
@@ -710,7 +861,7 @@
 
       // --- モーダル開閉 ---
       const openCreateModal = (presetDate = null) => {
-        const baseDate = presetDate || formatDate(new Date());
+        const baseDate = presetDate || todayStr;
         setEditingTask(null);
         setFormTitle('');
         setFormCategory(categoryFilter === 'private' ? 'private' : 'work');
@@ -730,7 +881,7 @@
       };
 
       const openEditModal = (task) => {
-        const baseDate = task.date || formatDate(new Date());
+        const baseDate = task.date || todayStr;
         setEditingTask(task);
         setFormTitle(task.title);
         setFormCategory(task.category);
@@ -856,7 +1007,7 @@
         setSyncCode(code);
         setInputSyncCode(code);
         localStorage.setItem(SYNC_CODE_KEY, code);
-        pushToCloud(tasks, deletedIds, code);
+        pushToCloud(tasks, habits, deletedIds, deletedHabitIds, code);
         showToast(`同期コード「${code}」を発行しました`);
       };
 
@@ -869,7 +1020,8 @@
       };
 
       const copyTransferData = () => {
-        const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(tasks))));
+        const payload = { tasks, habits };
+        const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
         navigator.clipboard?.writeText(encoded);
         setTransferText(encoded);
         showToast('引き継ぎ用データをコピーしました');
@@ -881,6 +1033,11 @@
           if (Array.isArray(decoded)) {
             updateTasks(decoded);
             showToast(`${decoded.length}件のタスクを復元しました`);
+            setIsSyncModalOpen(false);
+          } else if (decoded && Array.isArray(decoded.tasks)) {
+            updateTasks(decoded.tasks);
+            if (Array.isArray(decoded.habits)) updateHabits(decoded.habits);
+            showToast(`${decoded.tasks.length}件のタスクと日課を復元しました`);
             setIsSyncModalOpen(false);
           } else {
             showToast('データ形式が正しくありません');
@@ -906,6 +1063,88 @@
       const modalHasSubtasks = formSubtasks.filter((s) => (s.text || '').trim() !== '').length > 0;
       const modalDoneCount = formSubtasks.filter((s) => (s.text || '').trim() !== '' && s.done).length;
       const modalTotalCount = formSubtasks.filter((s) => (s.text || '').trim() !== '').length;
+
+      // 毎日の日課 進捗カード（今日の作業タブ・本日期限セクションの両方で再利用）
+      const renderDailyHabitProgressCard = () => {
+        return (
+          <div className="bg-white rounded-2xl border border-teal-200/90 p-3.5 sm:p-4 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center shrink-0">
+                  <Icon name="repeat" className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">毎日の日課 進捗</div>
+                  <div className="text-[10px] text-slate-500">
+                    今日（{todayStr}）の達成度: {habitProgressInfo.done}/{habitProgressInfo.total}件
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-base font-extrabold text-teal-700">{habitProgressInfo.percent}%</span>
+                <button
+                  type="button"
+                  onClick={() => setIsHabitManageOpen(true)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 transition"
+                >
+                  日課を編集
+                </button>
+              </div>
+            </div>
+
+            {/* 進捗バー */}
+            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-teal-500 rounded-full transition-all duration-300"
+                style={{ width: `${habitProgressInfo.percent}%` }}
+              />
+            </div>
+
+            {/* 日課チェックリスト */}
+            {filteredHabits.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                {filteredHabits.map((habit) => {
+                  const isDoneToday = (habit.completedDates || []).includes(todayStr);
+                  return (
+                    <label
+                      key={habit.id}
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-xs cursor-pointer select-none transition ${
+                        isDoneToday
+                          ? 'bg-teal-50/70 border-teal-200/80 text-slate-400'
+                          : 'bg-slate-50/70 border-slate-200/80 hover:border-teal-300 text-slate-800'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isDoneToday}
+                        onChange={() => toggleHabitToday(habit.id)}
+                        className="w-4 h-4 rounded accent-teal-600 cursor-pointer shrink-0"
+                      />
+                      <span className={`truncate font-semibold ${isDoneToday ? 'line-through' : ''}`}>
+                        {habit.title}
+                      </span>
+                      <span
+                        className={`ml-auto text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                          habit.category === 'work'
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {habit.category === 'work' ? '仕事' : '個人'}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-[11px] text-slate-400">
+                日課がまだ登録されていません。「日課を編集」から追加できます。
+              </div>
+            )}
+          </div>
+        );
+      };
 
       // スッキリ整理されたタスクカード描画関数
       const renderTaskCard = (task) => {
@@ -1297,9 +1536,12 @@
               </div>
             </section>
 
-            {/* 「今日の作業」タブ表示 */}
+            {/* 「今日の作業」タブ表示（毎日の日課の進捗 + 今日が期日の作業項目） */}
             {activeTab === 'today' && (
-              <section className="space-y-3">
+              <section className="space-y-3.5">
+                {/* 毎日の日課の進捗 */}
+                {renderDailyHabitProgressCard()}
+
                 <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
@@ -1410,7 +1652,98 @@
             {/* セクション整理されたリスト表示 */}
             {activeTab === 'list' && (
               <section className="space-y-5">
-                {filteredTasks.length === 0 ? (
+                {/* 本日期限・期限超過セクション（毎日の日課の進捗 + 今日が期日のサブタスク抜き出し + 本日期限/期限超過タスク） */}
+                {(groupedTasks.urgent.length > 0 || todaySubtasks.length > 0 || habits.length > 0) && (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 px-1">
+                      <span className="w-2 h-2 rounded-full bg-rose-500" />
+                      <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
+                        本日期限・期限超過（タスク{groupedTasks.urgent.length}件 / 本日期日サブタスク{todaySubtasks.length}件）
+                      </h2>
+                    </div>
+
+                    {/* 本日期限欄内の毎日の日課の進捗 */}
+                    {renderDailyHabitProgressCard()}
+
+                    {/* 今日が期日のサブタスク抜き出し一覧 */}
+                    {todaySubtasks.length > 0 && (
+                      <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                            <Icon name="sun" className="w-3.5 h-3.5 text-amber-600" />
+                            今日（{todayStr}）が期日のサブタスク（{todaySubtasks.length}件）
+                          </span>
+                          <span className="text-[11px] font-bold text-amber-700">
+                            {todaySubtaskCounts.done}/{todaySubtaskCounts.total} 完了
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {todaySubtasks.map(({ taskId, taskTitle, category, taskObj, subtask }) => {
+                            const isWork = category === 'work';
+                            return (
+                              <div
+                                key={`urgent-sub-${taskId}-${subtask.id}`}
+                                className="bg-white rounded-xl border border-amber-200/70 px-3 py-2 flex items-start gap-2.5 shadow-2xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(subtask.done)}
+                                  onChange={() => toggleCardSubtask(taskObj, subtask.id)}
+                                  className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                        isWork ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
+                                      }`}
+                                    >
+                                      {isWork ? '仕事' : '個人'}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 truncate">
+                                      [{taskTitle}]
+                                    </span>
+                                  </div>
+                                  <div
+                                    onClick={() => toggleCardSubtask(taskObj, subtask.id)}
+                                    className={`text-xs font-bold mt-0.5 cursor-pointer ${
+                                      subtask.done ? 'line-through text-slate-400' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {subtask.text}
+                                  </div>
+                                  {subtask.prepItems && (
+                                    <div className="text-[10px] text-amber-800 font-medium mt-0.5">
+                                      準備: {subtask.prepItems}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(taskObj)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+                                  title="親タスクを編集"
+                                >
+                                  <Icon name="edit" className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 本日期限・期限超過のタスクカード */}
+                    {groupedTasks.urgent.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {groupedTasks.urgent.map(renderTaskCard)}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {filteredTasks.length === 0 && todaySubtasks.length === 0 && habits.length === 0 && (
                   <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
                     <p className="text-sm text-slate-500 mb-3">該当するタスクがありません</p>
                     <button
@@ -1420,58 +1753,44 @@
                       <Icon name="plus" className="w-4 h-4" /> 新しいタスクを追加
                     </button>
                   </div>
-                ) : (
-                  <>
-                    {groupedTasks.urgent.length > 0 && (
-                      <div className="space-y-2.5">
-                        <div className="flex items-center gap-2 px-1">
-                          <span className="w-2 h-2 rounded-full bg-rose-500" />
-                          <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
-                            本日期限・期限超過（{groupedTasks.urgent.length}件）
-                          </h2>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {groupedTasks.urgent.map(renderTaskCard)}
-                        </div>
+                )}
+
+                {/* 今後の予定 */}
+                {groupedTasks.upcoming.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2 px-1">
+                      <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                      <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
+                        今後の予定（{groupedTasks.upcoming.length}件）
+                      </h2>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {groupedTasks.upcoming.map(renderTaskCard)}
+                    </div>
+                  </div>
+                )}
+
+                {/* 完了済み */}
+                {groupedTasks.completed.length > 0 && (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowCompletedSection((v) => !v)}
+                      className="flex items-center justify-between w-full px-2 py-1.5 rounded-xl bg-slate-200/60 hover:bg-slate-200 text-xs font-extrabold text-slate-600 transition"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                        完了済み（{groupedTasks.completed.length}件）
+                      </span>
+                      <Icon name={showCompletedSection ? 'chevronUp' : 'chevronDown'} className="w-4 h-4" />
+                    </button>
+
+                    {showCompletedSection && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {groupedTasks.completed.map(renderTaskCard)}
                       </div>
                     )}
-
-                    {groupedTasks.upcoming.length > 0 && (
-                      <div className="space-y-2.5">
-                        <div className="flex items-center gap-2 px-1">
-                          <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                          <h2 className="text-xs font-extrabold text-slate-700 tracking-wide">
-                            今後の予定（{groupedTasks.upcoming.length}件）
-                          </h2>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {groupedTasks.upcoming.map(renderTaskCard)}
-                        </div>
-                      </div>
-                    )}
-
-                    {groupedTasks.completed.length > 0 && (
-                      <div className="space-y-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setShowCompletedSection((v) => !v)}
-                          className="flex items-center justify-between w-full px-2 py-1.5 rounded-xl bg-slate-200/60 hover:bg-slate-200 text-xs font-extrabold text-slate-600 transition"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                            完了済み（{groupedTasks.completed.length}件）
-                          </span>
-                          <Icon name={showCompletedSection ? 'chevronUp' : 'chevronDown'} className="w-4 h-4" />
-                        </button>
-
-                        {showCompletedSection && (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {groupedTasks.completed.map(renderTaskCard)}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  </div>
                 )}
               </section>
             )}
@@ -1649,6 +1968,91 @@
             </div>
           </nav>
 
+          {/* 毎日の日課 追加・編集モーダル */}
+          {isHabitManageOpen && (
+            <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
+              <div className="w-full max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[88vh] overflow-y-auto animate-slide-up shadow-2xl">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                    <Icon name="repeat" className="w-5 h-5 text-teal-600" />
+                    <span>毎日の日課を設定</span>
+                  </h2>
+                  <button
+                    onClick={() => setIsHabitManageOpen(false)}
+                    className="p-2 rounded-full bg-slate-100 text-slate-500"
+                  >
+                    <Icon name="x" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={addHabitItem} className="space-y-2.5 mb-4 bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                  <input
+                    type="text"
+                    value={newHabitTitle}
+                    onChange={(e) => setNewHabitTitle(e.target.value)}
+                    placeholder="毎日の日課を入力（例：朝散歩、体重記録）"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:border-teal-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={newHabitCategory}
+                      onChange={(e) => setNewHabitCategory(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    >
+                      <option value="private">個人</option>
+                      <option value="work">仕事</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700"
+                    >
+                      ＋ 日課を追加
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2">
+                  {habits.map((h) => {
+                    const isDoneToday = (h.completedDates || []).includes(todayStr);
+                    return (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2.5 rounded-xl border border-slate-200 text-xs"
+                      >
+                        <label className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isDoneToday}
+                            onChange={() => toggleHabitToday(h.id)}
+                            className="w-4 h-4 rounded accent-teal-600 cursor-pointer shrink-0"
+                          />
+                          <span className={`font-bold truncate ${isDoneToday ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                            {h.title}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                              h.category === 'work' ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {h.category === 'work' ? '仕事' : '個人'}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => deleteHabitItem(h.id)}
+                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 shrink-0"
+                          title="削除"
+                        >
+                          <Icon name="trash" className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* タスク入力・編集モーダル */}
           {isModalOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
@@ -1668,7 +2072,6 @@
                 </div>
 
                 <form onSubmit={handleSaveTask} className="space-y-4">
-                  {/* カテゴリ */}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1694,7 +2097,6 @@
                     </button>
                   </div>
 
-                  {/* タイトル */}
                   <div>
                     <label className="block text-xs font-bold text-slate-600 mb-1">タスク名・予定タイトル</label>
                     <input
@@ -1707,7 +2109,6 @@
                     />
                   </div>
 
-                  {/* 完了日付（全体） */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-slate-600">完了日付（全体）</label>
@@ -1740,7 +2141,6 @@
                     />
                   </div>
 
-                  {/* 時間帯 */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-slate-600">時間帯（Googleカレンダー登録用）</label>
@@ -1940,7 +2340,6 @@
                       </p>
                     )}
 
-                    {/* 全体の進捗率表示バー */}
                     <div>
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="font-bold text-slate-700">全体の進捗率</span>
@@ -2045,7 +2444,6 @@
                     </div>
                   </div>
 
-                  {/* アクションボタン */}
                   <div className="flex items-center gap-2 pt-2">
                     {editingTask && (
                       <button
