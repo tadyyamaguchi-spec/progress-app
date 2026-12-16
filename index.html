@@ -84,6 +84,14 @@
       document.body.removeChild(a);
     };
 
+    const formatSubtaskTimeRange = (sub) => {
+      if (!sub) return '';
+      if (sub.startTime && sub.endTime) return `${sub.startTime}〜${sub.endTime}`;
+      if (sub.startTime) return `${sub.startTime}〜`;
+      if (sub.endTime) return `〜${sub.endTime}`;
+      return '';
+    };
+
     // タスクID単位で最新データを統合（マージ）する関数
     const mergeTaskLists = (localList, cloudList, deletedIds = []) => {
       const deletedSet = new Set(deletedIds || []);
@@ -181,6 +189,12 @@
       return formatDate(d);
     };
 
+    const addOneHour = (timeStr) => {
+      const [hStr, mStr] = (timeStr || '09:00').split(':');
+      const h = Math.min(23, (Number(hStr) || 0) + 1);
+      return `${String(h).padStart(2, '0')}:${mStr || '00'}`;
+    };
+
     const calcProgressFromSubtasks = (subtasks, fallbackProgress = 0, fallbackStatus = 'todo') => {
       const validItems = (subtasks || []).filter((s) => (s.text || '').trim() !== '');
       if (validItems.length === 0) {
@@ -228,12 +242,11 @@
         status: 'in_progress',
         progress: 33,
         date: getOffsetDate(2),
-        startTime: '10:00',
-        endTime: '11:30',
+        dueTime: '17:00',
         subtasks: [
-          { id: 'sub-1', text: '売上・進捗データの集計', done: true, dueDate: getOffsetDate(-1), assigneeNote: '自分', prepItems: '経理CSVデータ、前月比シート' },
-          { id: 'sub-2', text: '要因分析と改善案の整理', done: false, dueDate: getOffsetDate(0), assigneeNote: '田中さん確認', prepItems: '分析テンプレート' },
-          { id: 'sub-3', text: '共有用スライドの最終確認', done: false, dueDate: getOffsetDate(2), assigneeNote: '会議前日までにPDF化', prepItems: '発表用PC、配布資料データ' }
+          { id: 'sub-1', text: '売上・進捗データの集計', done: true, dueDate: getOffsetDate(-1), startTime: '09:30', endTime: '10:30', assigneeNote: '自分', prepItems: '経理CSVデータ、前月比シート' },
+          { id: 'sub-2', text: '要因分析と改善案の整理', done: false, dueDate: getOffsetDate(0), startTime: '14:00', endTime: '15:30', assigneeNote: '田中さん確認', prepItems: '分析テンプレート' },
+          { id: 'sub-3', text: '共有用スライドの最終確認', done: false, dueDate: getOffsetDate(2), startTime: '', endTime: '', assigneeNote: '会議前日までにPDF化', prepItems: '発表用PC、配布資料データ' }
         ],
         memo: '完了日付までに共有を完了させる。',
         attachments: [],
@@ -246,11 +259,10 @@
         status: 'todo',
         progress: 0,
         date: getOffsetDate(3),
-        startTime: '14:00',
-        endTime: '15:00',
+        dueTime: '15:00',
         subtasks: [
-          { id: 'sub-4', text: '議題リストの作成', done: false, dueDate: getOffsetDate(1), assigneeNote: '自分', prepItems: '前回議事録' },
-          { id: 'sub-5', text: 'Googleカレンダー招待の送付', done: false, dueDate: getOffsetDate(2), assigneeNote: '佐藤さん・先方担当宛', prepItems: 'オンライン会議URL' }
+          { id: 'sub-4', text: '議題リストの作成', done: false, dueDate: getOffsetDate(1), startTime: '', endTime: '', assigneeNote: '自分', prepItems: '前回議事録' },
+          { id: 'sub-5', text: 'Googleカレンダー招待の送付', done: false, dueDate: getOffsetDate(2), startTime: '10:00', endTime: '10:30', assigneeNote: '佐藤さん・先方担当宛', prepItems: 'オンライン会議URL' }
         ],
         memo: '来月のスケジュール案を事前共有する。',
         attachments: [],
@@ -263,11 +275,10 @@
         status: 'todo',
         progress: 0,
         date: getWeekendDate(),
-        startTime: '08:30',
-        endTime: '10:00',
+        dueTime: '10:00',
         subtasks: [
-          { id: 'sub-6', text: '装備・補給の準備', done: false, dueDate: getOffsetDate(0), assigneeNote: '自分', prepItems: 'ランニングシューズ、ウェア、ドリンク' },
-          { id: 'sub-7', text: '10kmペース走（4:55/km目安）', done: false, dueDate: getWeekendDate(), assigneeNote: '公園周回コース', prepItems: 'GPSウォッチ、タオル' }
+          { id: 'sub-6', text: '装備・補給の準備', done: false, dueDate: getOffsetDate(0), startTime: '', endTime: '', assigneeNote: '自分', prepItems: 'ランニングシューズ、ウェア、ドリンク' },
+          { id: 'sub-7', text: '10kmペース走（4:55/km目安）', done: false, dueDate: getWeekendDate(), startTime: '08:30', endTime: '10:00', assigneeNote: '公園周回コース', prepItems: 'GPSウォッチ、タオル' }
         ],
         memo: '水分補給とクールダウンを忘れずに。',
         attachments: [],
@@ -281,15 +292,18 @@
       const title = encodeURIComponent(`${catLabel}${task.title}（進捗:${task.progress}%）`);
 
       const dateStr = (task.date || formatDate(new Date())).replace(/-/g, '');
-      const startStr = (task.startTime || '09:00').replace(':', '') + '00';
-      const endStr = (task.endTime || '10:00').replace(':', '') + '00';
+      const baseTime = task.dueTime || task.endTime || task.startTime || '17:00';
+      const startStr = baseTime.replace(':', '') + '00';
+      const endStr = addOneHour(baseTime).replace(':', '') + '00';
       const dates = `${dateStr}T${startStr}/${dateStr}T${endStr}`;
 
       const statusText = task.status === 'done' ? '完了' : task.status === 'in_progress' ? '進行中' : '未着手';
       const subText = (task.subtasks || [])
         .map((s) => {
+          const timeRange = formatSubtaskTimeRange(s);
           const meta = [
             s.dueDate ? `完了日:${s.dueDate}` : '',
+            timeRange ? `時間帯:${timeRange}` : '',
             s.assigneeNote ? `担当/メモ:${s.assigneeNote}` : '',
             s.prepItems ? `準備するもの:${s.prepItems}` : ''
           ].filter(Boolean).join(' / ');
@@ -298,10 +312,11 @@
         .join('\n');
 
       const attNames = (task.attachments || []).map((a) => a.name).join(', ');
+      const dueTimeLabel = task.dueTime || task.endTime || '';
 
       const details = encodeURIComponent(
         `■ カテゴリ: ${task.category === 'work' ? '仕事' : 'プライベート'}\n` +
-        `■ 全体完了日付: ${task.date}\n` +
+        `■ 全体完了期限: ${task.date}${dueTimeLabel ? ` ${dueTimeLabel}` : ''}\n` +
         `■ ステータス: ${statusText}（進捗率: ${task.progress}%）\n` +
         (subText ? `■ 具体的な作業内容:\n${subText}\n` : '') +
         `■ 補足・メモ:\n${task.memo || 'なし'}` +
@@ -324,20 +339,24 @@
       tasks.forEach((task) => {
         const catLabel = task.category === 'work' ? '【仕事】' : '【プライベート】';
         const dateStr = (task.date || formatDate(new Date())).replace(/-/g, '');
-        const startStr = (task.startTime || '09:00').replace(':', '') + '00';
-        const endStr = (task.endTime || '10:00').replace(':', '') + '00';
+        const baseTime = task.dueTime || task.endTime || task.startTime || '17:00';
+        const startStr = baseTime.replace(':', '') + '00';
+        const endStr = addOneHour(baseTime).replace(':', '') + '00';
         const statusText = task.status === 'done' ? '完了' : task.status === 'in_progress' ? '進行中' : '未着手';
         const subLines = (task.subtasks || [])
           .map((s) => {
+            const timeRange = formatSubtaskTimeRange(s);
             const meta = [
               s.dueDate ? `完了日:${s.dueDate}` : '',
+              timeRange ? `時間帯:${timeRange}` : '',
               s.assigneeNote ? `担当/メモ:${s.assigneeNote}` : '',
               s.prepItems ? `準備するもの:${s.prepItems}` : ''
             ].filter(Boolean).join(' / ');
             return `${s.done ? '[完了]' : '[未完了]'} ${s.text}${meta ? ` (${meta})` : ''}`;
           })
           .join('\\n');
-        const desc = `完了日付: ${task.date}\\nステータス: ${statusText} (${task.progress}%)` +
+        const dueTimeLabel = task.dueTime || task.endTime || '';
+        const desc = `完了期限: ${task.date}${dueTimeLabel ? ` ${dueTimeLabel}` : ''}\\nステータス: ${statusText} (${task.progress}%)` +
           (subLines ? `\\n作業内容:\\n${subLines}` : '') +
           `\\nメモ: ${(task.memo || '').replace(/\n/g, '\\n')}`;
 
@@ -367,7 +386,7 @@
     // メインアプリケーション
     // =========================================================================
     function App() {
-      const STORAGE_KEY = 'wp_progress_tasks_v7';
+      const STORAGE_KEY = 'wp_progress_tasks_v8';
       const HABITS_KEY = 'wp_progress_habits_v1';
       const DELETED_KEY = 'wp_progress_deleted_v1';
       const DELETED_HABITS_KEY = 'wp_progress_deleted_habits_v1';
@@ -377,9 +396,9 @@
         try {
           const saved =
             localStorage.getItem(STORAGE_KEY) ||
+            localStorage.getItem('wp_progress_tasks_v7') ||
             localStorage.getItem('wp_progress_tasks_v6') ||
-            localStorage.getItem('wp_progress_tasks_v5') ||
-            localStorage.getItem('wp_progress_tasks_v4');
+            localStorage.getItem('wp_progress_tasks_v5');
           return saved ? JSON.parse(saved) : INITIAL_TASKS;
         } catch {
           return INITIAL_TASKS;
@@ -438,17 +457,18 @@
       const [transferText, setTransferText] = useState('');
       const [cloudStatus, setCloudStatus] = useState('local');
 
-      // フォーム入力状態
+      // フォーム入力状態（本タスクは完了日付と完了時間のみ）
       const [formTitle, setFormTitle] = useState('');
       const [formCategory, setFormCategory] = useState('work');
       const [formStatus, setFormStatus] = useState('todo');
       const [formProgress, setFormProgress] = useState(0);
       const [formDate, setFormDate] = useState(formatDate(new Date()));
-      const [formStartTime, setFormStartTime] = useState('09:00');
-      const [formEndTime, setFormEndTime] = useState('10:00');
+      const [formDueTime, setFormDueTime] = useState('17:00');
       const [formSubtasks, setFormSubtasks] = useState([]);
       const [newSubtaskText, setNewSubtaskText] = useState('');
       const [newSubtaskDueDate, setNewSubtaskDueDate] = useState(formatDate(new Date()));
+      const [newSubtaskStartTime, setNewSubtaskStartTime] = useState('');
+      const [newSubtaskEndTime, setNewSubtaskEndTime] = useState('');
       const [newSubtaskAssigneeNote, setNewSubtaskAssigneeNote] = useState('');
       const [newSubtaskPrepItems, setNewSubtaskPrepItems] = useState('');
       const [formMemo, setFormMemo] = useState('');
@@ -670,7 +690,7 @@
             });
           });
         });
-        return items;
+        return items.sort((a, b) => (a.subtask.startTime || '99:99').localeCompare(b.subtask.startTime || '99:99'));
       }, [tasks, categoryFilter, statusFilter, todayStr]);
 
       const todaySubtaskCounts = useMemo(() => {
@@ -693,7 +713,11 @@
         return tasks
           .filter((t) => categoryFilter === 'all' || t.category === categoryFilter)
           .filter((t) => statusFilter === 'all' || t.status === statusFilter)
-          .sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || '')));
+          .sort((a, b) =>
+            (a.date + (a.dueTime || a.endTime || a.startTime || '')).localeCompare(
+              b.date + (b.dueTime || b.endTime || b.startTime || '')
+            )
+          );
       }, [tasks, categoryFilter, statusFilter]);
 
       const groupedTasks = useMemo(() => {
@@ -748,12 +772,13 @@
           (task.subtasks || []).forEach((sub) => {
             if (sub.dueDate && (sub.text || '').trim() !== '') {
               if (!map[sub.dueDate]) map[sub.dueDate] = [];
+              const timeRange = formatSubtaskTimeRange(sub);
               map[sub.dueDate].push({
                 key: `sub-${task.id}-${sub.id}`,
                 type: 'subtask',
                 task,
                 subtask: sub,
-                title: sub.text,
+                title: timeRange ? `${timeRange} ${sub.text}` : sub.text,
                 parentTitle: task.title,
                 assigneeNote: sub.assigneeNote,
                 prepItems: sub.prepItems,
@@ -818,11 +843,15 @@
             text,
             done: false,
             dueDate: newSubtaskDueDate || formDate,
+            startTime: newSubtaskStartTime || '',
+            endTime: newSubtaskEndTime || '',
             assigneeNote: newSubtaskAssigneeNote.trim(),
             prepItems: newSubtaskPrepItems.trim()
           }
         ];
         setNewSubtaskText('');
+        setNewSubtaskStartTime('');
+        setNewSubtaskEndTime('');
         setNewSubtaskAssigneeNote('');
         setNewSubtaskPrepItems('');
         syncFormSubtasks(next);
@@ -868,11 +897,12 @@
         setFormStatus('todo');
         setFormProgress(0);
         setFormDate(baseDate);
-        setFormStartTime('09:00');
-        setFormEndTime('10:00');
+        setFormDueTime('17:00');
         setFormSubtasks([]);
         setNewSubtaskText('');
         setNewSubtaskDueDate(activeTab === 'today' ? todayStr : baseDate);
+        setNewSubtaskStartTime('');
+        setNewSubtaskEndTime('');
         setNewSubtaskAssigneeNote('');
         setNewSubtaskPrepItems('');
         setFormMemo('');
@@ -888,12 +918,13 @@
         setFormStatus(task.status);
         setFormProgress(task.progress);
         setFormDate(baseDate);
-        setFormStartTime(task.startTime || '09:00');
-        setFormEndTime(task.endTime || '10:00');
+        setFormDueTime(task.dueTime || task.endTime || task.startTime || '');
         setFormSubtasks(
           Array.isArray(task.subtasks)
             ? task.subtasks.map((s) => ({
                 dueDate: '',
+                startTime: '',
+                endTime: '',
                 assigneeNote: '',
                 prepItems: '',
                 ...s
@@ -902,6 +933,8 @@
         );
         setNewSubtaskText('');
         setNewSubtaskDueDate(baseDate);
+        setNewSubtaskStartTime('');
+        setNewSubtaskEndTime('');
         setNewSubtaskAssigneeNote('');
         setNewSubtaskPrepItems('');
         setFormMemo(task.memo || '');
@@ -943,8 +976,7 @@
           status: finalStatus,
           progress: finalProgress,
           date: formDate,
-          startTime: formStartTime,
-          endTime: formEndTime,
+          dueTime: formDueTime,
           subtasks: cleanedSubtasks,
           memo: formMemo,
           attachments: formAttachments,
@@ -1064,7 +1096,7 @@
       const modalDoneCount = formSubtasks.filter((s) => (s.text || '').trim() !== '' && s.done).length;
       const modalTotalCount = formSubtasks.filter((s) => (s.text || '').trim() !== '').length;
 
-      // 毎日の日課 進捗カード（今日の作業タブ・本日期限セクションの両方で再利用）
+      // 毎日の日課 進捗カード
       const renderDailyHabitProgressCard = () => {
         return (
           <div className="bg-white rounded-2xl border border-teal-200/90 p-3.5 sm:p-4 shadow-2xs space-y-3">
@@ -1093,7 +1125,6 @@
               </div>
             </div>
 
-            {/* 進捗バー */}
             <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
                 className="h-full bg-teal-500 rounded-full transition-all duration-300"
@@ -1101,7 +1132,6 @@
               />
             </div>
 
-            {/* 日課チェックリスト */}
             {filteredHabits.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
                 {filteredHabits.map((habit) => {
@@ -1156,6 +1186,7 @@
         const doneSubCount = subtasks.filter((s) => s.done).length;
         const isOverdue = task.status !== 'done' && task.date && task.date < todayStr;
         const isToday = task.status !== 'done' && task.date === todayStr;
+        const dueTimeStr = task.dueTime || task.endTime || '';
 
         return (
           <div
@@ -1190,7 +1221,11 @@
                     }`}
                   >
                     <Icon name="clock" className="w-3 h-3" />
-                    {isOverdue ? `期限超過 (${task.date})` : isToday ? `今日 (${task.startTime})` : `${task.date}`}
+                    {isOverdue
+                      ? `期限超過 (${task.date}${dueTimeStr ? ` ${dueTimeStr}` : ''})`
+                      : isToday
+                      ? `今日${dueTimeStr ? ` ${dueTimeStr}まで` : ''}`
+                      : `${task.date}${dueTimeStr ? ` ${dueTimeStr}` : ''}`}
                   </span>
                 </div>
 
@@ -1276,43 +1311,51 @@
               <div className="px-3.5 sm:px-4 pb-3.5 pt-2.5 bg-slate-50/90 border-t border-slate-100 space-y-2.5">
                 {subtasks.length > 0 && (
                   <div className="space-y-1.5">
-                    {subtasks.map((sub) => (
-                      <label
-                        key={sub.id}
-                        className="flex items-start gap-2 text-xs cursor-pointer select-none bg-white p-2 rounded-xl border border-slate-200/70"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={Boolean(sub.done)}
-                          onChange={() => toggleCardSubtask(task, sub.id)}
-                          className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
-                        />
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className={sub.done ? 'line-through text-slate-400' : 'text-slate-800 font-semibold'}>
-                            {sub.text}
-                          </div>
-                          {(sub.dueDate || sub.assigneeNote || sub.prepItems) && (
-                            <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                              {sub.dueDate && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                                  期日: {sub.dueDate}
-                                </span>
-                              )}
-                              {sub.assigneeNote && (
-                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-                                  担当: {sub.assigneeNote}
-                                </span>
-                              )}
-                              {sub.prepItems && (
-                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-medium">
-                                  準備: {sub.prepItems}
-                                </span>
-                              )}
+                    {subtasks.map((sub) => {
+                      const timeRange = formatSubtaskTimeRange(sub);
+                      return (
+                        <label
+                          key={sub.id}
+                          className="flex items-start gap-2 text-xs cursor-pointer select-none bg-white p-2 rounded-xl border border-slate-200/70"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(sub.done)}
+                            onChange={() => toggleCardSubtask(task, sub.id)}
+                            className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+                          />
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className={sub.done ? 'line-through text-slate-400' : 'text-slate-800 font-semibold'}>
+                              {sub.text}
                             </div>
-                          )}
-                        </div>
-                      </label>
-                    ))}
+                            {(sub.dueDate || timeRange || sub.assigneeNote || sub.prepItems) && (
+                              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                {sub.dueDate && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                                    期日: {sub.dueDate}
+                                  </span>
+                                )}
+                                {timeRange && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-medium">
+                                    時間: {timeRange}
+                                  </span>
+                                )}
+                                {sub.assigneeNote && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
+                                    担当: {sub.assigneeNote}
+                                  </span>
+                                )}
+                                {sub.prepItems && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-medium">
+                                    準備: {sub.prepItems}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1536,10 +1579,9 @@
               </div>
             </section>
 
-            {/* 「今日の作業」タブ表示（毎日の日課の進捗 + 今日が期日の作業項目） */}
+            {/* 「今日の作業」タブ表示 */}
             {activeTab === 'today' && (
               <section className="space-y-3.5">
-                {/* 毎日の日課の進捗 */}
                 {renderDailyHabitProgressCard()}
 
                 <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
@@ -1573,6 +1615,7 @@
                   <div className="space-y-2.5">
                     {todaySubtasks.map(({ taskId, taskTitle, category, taskObj, subtask }) => {
                       const isWork = category === 'work';
+                      const timeRange = formatSubtaskTimeRange(subtask);
                       return (
                         <div
                           key={`${taskId}-${subtask.id}`}
@@ -1599,6 +1642,12 @@
                                     <Icon name={isWork ? 'briefcase' : 'home'} className="w-3 h-3" />
                                     {isWork ? '仕事' : '個人'}
                                   </span>
+                                  {timeRange && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 text-[10px] font-bold">
+                                      <Icon name="clock" className="w-3 h-3" />
+                                      {timeRange}
+                                    </span>
+                                  )}
                                   <span className="text-[11px] font-semibold text-slate-500 truncate">
                                     親タスク: {taskTitle}
                                   </span>
@@ -1652,7 +1701,6 @@
             {/* セクション整理されたリスト表示 */}
             {activeTab === 'list' && (
               <section className="space-y-5">
-                {/* 本日期限・期限超過セクション（毎日の日課の進捗 + 今日が期日のサブタスク抜き出し + 本日期限/期限超過タスク） */}
                 {(groupedTasks.urgent.length > 0 || todaySubtasks.length > 0 || habits.length > 0) && (
                   <div className="space-y-3">
                     <div className="flex items-center gap-2 px-1">
@@ -1662,10 +1710,8 @@
                       </h2>
                     </div>
 
-                    {/* 本日期限欄内の毎日の日課の進捗 */}
                     {renderDailyHabitProgressCard()}
 
-                    {/* 今日が期日のサブタスク抜き出し一覧 */}
                     {todaySubtasks.length > 0 && (
                       <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3 space-y-2">
                         <div className="flex items-center justify-between px-1">
@@ -1681,6 +1727,7 @@
                         <div className="space-y-1.5">
                           {todaySubtasks.map(({ taskId, taskTitle, category, taskObj, subtask }) => {
                             const isWork = category === 'work';
+                            const timeRange = formatSubtaskTimeRange(subtask);
                             return (
                               <div
                                 key={`urgent-sub-${taskId}-${subtask.id}`}
@@ -1701,6 +1748,11 @@
                                     >
                                       {isWork ? '仕事' : '個人'}
                                     </span>
+                                    {timeRange && (
+                                      <span className="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">
+                                        {timeRange}
+                                      </span>
+                                    )}
                                     <span className="text-[10px] text-slate-500 truncate">
                                       [{taskTitle}]
                                     </span>
@@ -1734,7 +1786,6 @@
                       </div>
                     )}
 
-                    {/* 本日期限・期限超過のタスクカード */}
                     {groupedTasks.urgent.length > 0 && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {groupedTasks.urgent.map(renderTaskCard)}
@@ -1755,7 +1806,6 @@
                   </div>
                 )}
 
-                {/* 今後の予定 */}
                 {groupedTasks.upcoming.length > 0 && (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2 px-1">
@@ -1770,7 +1820,6 @@
                   </div>
                 )}
 
-                {/* 完了済み */}
                 {groupedTasks.completed.length > 0 && (
                   <div className="space-y-2.5">
                     <button
@@ -2053,25 +2102,40 @@
             </div>
           )}
 
-          {/* タスク入力・編集モーダル */}
+          {/* タスク入力・編集モーダル（上部に保存ボタン配置・本タスクは完了日付と完了時間のみ・作業内容に任意時間帯） */}
           {isModalOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
-              <div className="w-full max-w-lg bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[92vh] overflow-y-auto animate-slide-up shadow-2xl">
-                <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-3 md:hidden" />
-
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-extrabold text-slate-900">
-                    {editingTask ? 'タスクの編集' : '新しいタスクを追加'}
-                  </h2>
-                  <button
-                    onClick={() => setIsModalOpen(false)}
-                    className="p-2 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800"
-                  >
-                    <Icon name="x" className="w-5 h-5" />
-                  </button>
+              <div className="w-full max-w-lg bg-white rounded-t-3xl md:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
+                {/* 固定上部ヘッダー（ここにも保存するボタンを設置） */}
+                <div className="px-5 pt-3.5 pb-3 border-b border-slate-200 bg-white shrink-0">
+                  <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-2.5 md:hidden" />
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+                      {editingTask ? 'タスクの編集' : '新しいタスクを追加'}
+                    </h2>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="submit"
+                        form="task-edit-form"
+                        className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs sm:text-sm hover:bg-indigo-700 shadow-2xs"
+                      >
+                        保存する
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsModalOpen(false)}
+                        className="p-2 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800"
+                        aria-label="閉じる"
+                      >
+                        <Icon name="x" className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <form onSubmit={handleSaveTask} className="space-y-4">
+                {/* スクロール可能なフォーム本体 */}
+                <form id="task-edit-form" onSubmit={handleSaveTask} className="p-5 pb-safe overflow-y-auto space-y-4">
+                  {/* カテゴリ */}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -2097,6 +2161,7 @@
                     </button>
                   </div>
 
+                  {/* タイトル */}
                   <div>
                     <label className="block text-xs font-bold text-slate-600 mb-1">タスク名・予定タイトル</label>
                     <input
@@ -2109,9 +2174,10 @@
                     />
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-bold text-slate-600">完了日付（全体）</label>
+                  {/* 本タスク：完了日付と完了時間のみ */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-600">完了日付・完了時間（全体）</label>
                       <div className="flex gap-1">
                         {[
                           { label: '今日', val: getOffsetDate(0) },
@@ -2133,61 +2199,52 @@
                         ))}
                       </div>
                     </div>
-                    <input
-                      type="date"
-                      value={formDate}
-                      onChange={(e) => setFormDate(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300"
-                    />
-                  </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-bold text-slate-600">時間帯（Googleカレンダー登録用）</label>
-                      <div className="flex gap-1">
-                        {['09:00', '13:00', '18:00', '20:00'].map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => {
-                              setFormStartTime(t);
-                              const endH = String(Math.min(23, Number(t.split(':')[0]) + 1)).padStart(2, '0');
-                              setFormEndTime(`${endH}:00`);
-                            }}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-indigo-100"
-                          >
-                            {t}
-                          </button>
-                        ))}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <span className="block text-[11px] font-bold text-slate-500 mb-1">完了日付</span>
+                        <input
+                          type="date"
+                          value={formDate}
+                          onChange={(e) => setFormDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[11px] font-bold text-slate-500">完了時間（任意）</span>
+                          {formDueTime && (
+                            <button
+                              type="button"
+                              onClick={() => setFormDueTime('')}
+                              className="text-[10px] text-slate-400 hover:text-slate-600 underline"
+                            >
+                              クリア
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="time"
+                          value={formDueTime}
+                          onChange={(e) => setFormDueTime(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                        />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="time"
-                        value={formStartTime}
-                        onChange={(e) => setFormStartTime(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                      <input
-                        type="time"
-                        value={formEndTime}
-                        onChange={(e) => setFormEndTime(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
                   </div>
 
-                  {/* 具体的な作業内容 */}
+                  {/* 具体的な作業内容（任意で時間帯を指定可能） */}
                   <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-extrabold text-slate-800">
-                        具体的な作業内容（完了日・担当・準備するもの）
+                        具体的な作業内容（完了日・時間帯・担当・準備するもの）
                       </label>
                       <span className="text-xs font-extrabold text-indigo-600">
                         {modalHasSubtasks ? `${modalDoneCount}/${modalTotalCount}完了 (${formProgress}%)` : `${formProgress}%`}
                       </span>
                     </div>
 
+                    {/* 新規作業項目追加ボックス */}
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-2">
                       <input
                         type="text"
@@ -2202,6 +2259,7 @@
                         placeholder="作業内容を入力（例：資料ドラフト作成）"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:border-indigo-500"
                       />
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="text-[11px] font-bold text-slate-500 shrink-0">完了日:</span>
@@ -2226,6 +2284,37 @@
                           className="w-full px-2.5 py-1 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-indigo-500"
                         />
                       </div>
+
+                      {/* 作業項目の時間帯（任意） */}
+                      <div className="flex flex-wrap items-center gap-1.5 bg-sky-50/70 px-2.5 py-1.5 rounded-lg border border-sky-200/80">
+                        <span className="text-[11px] font-bold text-sky-800 shrink-0">時間帯(任意):</span>
+                        <input
+                          type="time"
+                          value={newSubtaskStartTime}
+                          onChange={(e) => setNewSubtaskStartTime(e.target.value)}
+                          className="px-2 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                        />
+                        <span className="text-xs text-slate-400">〜</span>
+                        <input
+                          type="time"
+                          value={newSubtaskEndTime}
+                          onChange={(e) => setNewSubtaskEndTime(e.target.value)}
+                          className="px-2 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                        />
+                        {(newSubtaskStartTime || newSubtaskEndTime) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewSubtaskStartTime('');
+                              setNewSubtaskEndTime('');
+                            }}
+                            className="ml-auto text-[10px] text-slate-500 hover:text-slate-700 underline"
+                          >
+                            指定解除
+                          </button>
+                        )}
+                      </div>
+
                       <input
                         type="text"
                         value={newSubtaskPrepItems}
@@ -2239,6 +2328,7 @@
                         placeholder="準備するもの（例：配布資料、PC、印鑑など）"
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-indigo-500"
                       />
+
                       <button
                         type="button"
                         onClick={addFormSubtask}
@@ -2248,6 +2338,7 @@
                       </button>
                     </div>
 
+                    {/* 追加済み作業項目一覧 */}
                     {formSubtasks.length > 0 ? (
                       <div className="space-y-2.5">
                         {formSubtasks.map((sub, idx) => (
@@ -2320,6 +2411,38 @@
                                 </div>
                               </div>
 
+                              {/* 時間帯（任意） */}
+                              <div className="flex flex-wrap items-center gap-1.5 bg-sky-50/70 px-2 py-1 rounded-lg border border-sky-200/80">
+                                <Icon name="clock" className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                <span className="text-[11px] font-bold text-sky-800 shrink-0">時間帯(任意):</span>
+                                <input
+                                  type="time"
+                                  value={sub.startTime || ''}
+                                  onChange={(e) => updateFormSubtaskField(sub.id, 'startTime', e.target.value)}
+                                  className="bg-white px-1.5 py-0.5 rounded border border-slate-300 text-xs text-slate-700"
+                                />
+                                <span className="text-xs text-slate-400">〜</span>
+                                <input
+                                  type="time"
+                                  value={sub.endTime || ''}
+                                  onChange={(e) => updateFormSubtaskField(sub.id, 'endTime', e.target.value)}
+                                  className="bg-white px-1.5 py-0.5 rounded border border-slate-300 text-xs text-slate-700"
+                                />
+                                {(sub.startTime || sub.endTime) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateFormSubtaskField(sub.id, 'startTime', '');
+                                      updateFormSubtaskField(sub.id, 'endTime', '');
+                                    }}
+                                    className="ml-auto text-[10px] text-slate-500 hover:text-slate-700 underline"
+                                  >
+                                    クリア
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* 準備するもの */}
                               <div className="flex items-center gap-1.5 bg-amber-50/70 px-2 py-1 rounded-lg border border-amber-200/70">
                                 <Icon name="bag" className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                 <input
@@ -2340,6 +2463,7 @@
                       </p>
                     )}
 
+                    {/* 全体の進捗率表示バー */}
                     <div>
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="font-bold text-slate-700">全体の進捗率</span>
@@ -2444,6 +2568,7 @@
                     </div>
                   </div>
 
+                  {/* 下部アクションボタン */}
                   <div className="flex items-center gap-2 pt-2">
                     {editingTask && (
                       <button
@@ -2463,8 +2588,7 @@
                         status: formStatus,
                         progress: formProgress,
                         date: formDate,
-                        startTime: formStartTime,
-                        endTime: formEndTime,
+                        dueTime: formDueTime,
                         subtasks: formSubtasks,
                         memo: formMemo,
                         attachments: formAttachments
