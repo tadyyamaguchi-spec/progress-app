@@ -92,6 +92,8 @@
       return '';
     };
 
+    const isCalendarSyncEnabled = (task) => task?.syncToCalendar !== false;
+
     // タスクID単位で最新データを統合（マージ）する関数
     const mergeTaskLists = (localList, cloudList, deletedIds = []) => {
       const deletedSet = new Set(deletedIds || []);
@@ -138,6 +140,7 @@
         briefcase: <><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></>,
         home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></>,
         calendar: <><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></>,
+        calendarOff: <><path d="M4.5 4.5A2 2 0 0 0 3 6.5v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h7"/><path d="m2 2 20 20"/></>,
         sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></>,
         repeat: <><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></>,
         plus: <><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></>,
@@ -145,7 +148,6 @@
         clock: <><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></>,
         trash: <><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></>,
         edit: <><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></>,
-        external: <><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/></>,
         download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></>,
         cloud: <><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></>,
         x: <><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></>,
@@ -243,6 +245,7 @@
         progress: 33,
         date: getOffsetDate(2),
         dueTime: '17:00',
+        syncToCalendar: true,
         subtasks: [
           { id: 'sub-1', text: '売上・進捗データの集計', done: true, dueDate: getOffsetDate(-1), startTime: '09:30', endTime: '10:30', assigneeNote: '自分', prepItems: '経理CSVデータ、前月比シート' },
           { id: 'sub-2', text: '要因分析と改善案の整理', done: false, dueDate: getOffsetDate(0), startTime: '14:00', endTime: '15:30', assigneeNote: '田中さん確認', prepItems: '分析テンプレート' },
@@ -260,6 +263,7 @@
         progress: 0,
         date: getOffsetDate(3),
         dueTime: '15:00',
+        syncToCalendar: true,
         subtasks: [
           { id: 'sub-4', text: '議題リストの作成', done: false, dueDate: getOffsetDate(1), startTime: '', endTime: '', assigneeNote: '自分', prepItems: '前回議事録' },
           { id: 'sub-5', text: 'Googleカレンダー招待の送付', done: false, dueDate: getOffsetDate(2), startTime: '10:00', endTime: '10:30', assigneeNote: '佐藤さん・先方担当宛', prepItems: 'オンライン会議URL' }
@@ -276,6 +280,7 @@
         progress: 0,
         date: getWeekendDate(),
         dueTime: '10:00',
+        syncToCalendar: true,
         subtasks: [
           { id: 'sub-6', text: '装備・補給の準備', done: false, dueDate: getOffsetDate(0), startTime: '', endTime: '', assigneeNote: '自分', prepItems: 'ランニングシューズ、ウェア、ドリンク' },
           { id: 'sub-7', text: '10kmペース走（4:55/km目安）', done: false, dueDate: getWeekendDate(), startTime: '08:30', endTime: '10:00', assigneeNote: '公園周回コース', prepItems: 'GPSウォッチ、タオル' }
@@ -326,8 +331,9 @@
       return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${details}`;
     };
 
-    // --- .ics 一括出力 ---
+    // --- .ics 一括出力（カレンダー保存ONのタスクのみ対象） ---
     const exportTasksToICS = (tasks) => {
+      const calendarTasks = (tasks || []).filter(isCalendarSyncEnabled);
       const lines = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
@@ -336,7 +342,7 @@
         'METHOD:PUBLISH'
       ];
 
-      tasks.forEach((task) => {
+      calendarTasks.forEach((task) => {
         const catLabel = task.category === 'work' ? '【仕事】' : '【プライベート】';
         const dateStr = (task.date || formatDate(new Date())).replace(/-/g, '');
         const baseTime = task.dueTime || task.endTime || task.startTime || '17:00';
@@ -380,13 +386,14 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      return calendarTasks.length;
     };
 
     // =========================================================================
     // メインアプリケーション
     // =========================================================================
     function App() {
-      const STORAGE_KEY = 'wp_progress_tasks_v8';
+      const STORAGE_KEY = 'wp_progress_tasks_v9';
       const HABITS_KEY = 'wp_progress_habits_v1';
       const DELETED_KEY = 'wp_progress_deleted_v1';
       const DELETED_HABITS_KEY = 'wp_progress_deleted_habits_v1';
@@ -396,9 +403,9 @@
         try {
           const saved =
             localStorage.getItem(STORAGE_KEY) ||
+            localStorage.getItem('wp_progress_tasks_v8') ||
             localStorage.getItem('wp_progress_tasks_v7') ||
-            localStorage.getItem('wp_progress_tasks_v6') ||
-            localStorage.getItem('wp_progress_tasks_v5');
+            localStorage.getItem('wp_progress_tasks_v6');
           return saved ? JSON.parse(saved) : INITIAL_TASKS;
         } catch {
           return INITIAL_TASKS;
@@ -451,19 +458,21 @@
       const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
       const [previewAttachment, setPreviewAttachment] = useState(null);
       const [toast, setToast] = useState(null);
+      const [pendingCalendarTask, setPendingCalendarTask] = useState(null);
 
       const [syncCode, setSyncCode] = useState(() => localStorage.getItem(SYNC_CODE_KEY) || '');
       const [inputSyncCode, setInputSyncCode] = useState('');
       const [transferText, setTransferText] = useState('');
       const [cloudStatus, setCloudStatus] = useState('local');
 
-      // フォーム入力状態（本タスクは完了日付と完了時間のみ）
+      // フォーム入力状態
       const [formTitle, setFormTitle] = useState('');
       const [formCategory, setFormCategory] = useState('work');
       const [formStatus, setFormStatus] = useState('todo');
       const [formProgress, setFormProgress] = useState(0);
       const [formDate, setFormDate] = useState(formatDate(new Date()));
       const [formDueTime, setFormDueTime] = useState('17:00');
+      const [formSyncToCalendar, setFormSyncToCalendar] = useState(true);
       const [formSubtasks, setFormSubtasks] = useState([]);
       const [newSubtaskText, setNewSubtaskText] = useState('');
       const [newSubtaskDueDate, setNewSubtaskDueDate] = useState(formatDate(new Date()));
@@ -478,7 +487,7 @@
 
       const showToast = (msg) => {
         setToast(msg);
-        setTimeout(() => setToast(null), 2800);
+        setTimeout(() => setToast(null), 3200);
       };
 
       useEffect(() => {
@@ -898,6 +907,7 @@
         setFormProgress(0);
         setFormDate(baseDate);
         setFormDueTime('17:00');
+        setFormSyncToCalendar(true);
         setFormSubtasks([]);
         setNewSubtaskText('');
         setNewSubtaskDueDate(activeTab === 'today' ? todayStr : baseDate);
@@ -919,6 +929,7 @@
         setFormProgress(task.progress);
         setFormDate(baseDate);
         setFormDueTime(task.dueTime || task.endTime || task.startTime || '');
+        setFormSyncToCalendar(isCalendarSyncEnabled(task));
         setFormSubtasks(
           Array.isArray(task.subtasks)
             ? task.subtasks.map((s) => ({
@@ -977,6 +988,7 @@
           progress: finalProgress,
           date: formDate,
           dueTime: formDueTime,
+          syncToCalendar: Boolean(formSyncToCalendar),
           subtasks: cleanedSubtasks,
           memo: formMemo,
           attachments: formAttachments,
@@ -985,12 +997,21 @@
 
         if (editingTask) {
           updateTasks((prev) => prev.map((t) => (t.id === editingTask.id ? payload : t)));
-          showToast('タスクを更新しました');
+          showToast(payload.syncToCalendar ? 'タスクを更新し、カレンダー保存対象にしました' : 'タスクを更新しました（カレンダー保存なし）');
         } else {
           updateTasks((prev) => [payload, ...prev]);
-          showToast('タスクを追加しました');
+          showToast(payload.syncToCalendar ? 'タスクを追加し、カレンダー保存対象にしました' : 'タスクを追加しました（カレンダー保存なし）');
         }
+
         setIsModalOpen(false);
+
+        if (payload.syncToCalendar) {
+          const calUrl = buildGoogleCalendarUrl(payload);
+          const popup = window.open(calUrl, '_blank', 'noopener,noreferrer');
+          if (!popup) {
+            setPendingCalendarTask(payload);
+          }
+        }
       };
 
       const handleDeleteTask = (id) => {
@@ -999,6 +1020,18 @@
         updateTasks((prev) => prev.filter((t) => t.id !== id), nextDeleted);
         setIsModalOpen(false);
         showToast('削除しました');
+      };
+
+      const toggleCardSyncToCalendar = (task) => {
+        const nextSync = !isCalendarSyncEnabled(task);
+        updateTasks((prev) =>
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, syncToCalendar: nextSync, updatedAt: Date.now() }
+              : t
+          )
+        );
+        showToast(nextSync ? 'カレンダーに保存する設定にしました' : 'カレンダーに保存しない設定にしました');
       };
 
       const toggleCardSubtask = (task, subtaskId) => {
@@ -1108,7 +1141,7 @@
                 <div>
                   <div className="text-xs font-extrabold text-slate-900">毎日の日課 進捗</div>
                   <div className="text-[10px] text-slate-500">
-                    今日（{todayStr}）の達成度: {habitProgressInfo.done}/{habitProgressInfo.total}件
+                    今日（{todayStr}）の達成度: {habitProgressInfo.done}/{habitProgressInfo.total}件（カレンダー保存対象外）
                   </div>
                 </div>
               </div>
@@ -1179,6 +1212,7 @@
       // スッキリ整理されたタスクカード描画関数
       const renderTaskCard = (task) => {
         const isWork = task.category === 'work';
+        const syncEnabled = isCalendarSyncEnabled(task);
         const subtasks = task.subtasks || [];
         const attachments = task.attachments || [];
         const hasDetails = subtasks.length > 0 || Boolean(task.memo) || attachments.length > 0;
@@ -1227,18 +1261,41 @@
                       ? `今日${dueTimeStr ? ` ${dueTimeStr}まで` : ''}`
                       : `${task.date}${dueTimeStr ? ` ${dueTimeStr}` : ''}`}
                   </span>
+
+                  {!syncEnabled && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">
+                      <Icon name="calendarOff" className="w-3 h-3" />
+                      カレンダー除外
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1">
-                  <a
-                    href={buildGoogleCalendarUrl(task)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Googleカレンダーに追加"
-                    className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
+                  <button
+                    type="button"
+                    onClick={() => toggleCardSyncToCalendar(task)}
+                    title={syncEnabled ? 'カレンダー保存ON（クリックで除外）' : 'カレンダー除外中（クリックで保存ON）'}
+                    className={`p-1.5 rounded-lg transition ${
+                      syncEnabled
+                        ? 'text-amber-600 hover:bg-amber-50'
+                        : 'text-slate-400 hover:bg-slate-100'
+                    }`}
                   >
-                    <Icon name="calendar" className="w-4 h-4" />
-                  </a>
+                    <Icon name={syncEnabled ? 'calendar' : 'calendarOff'} className="w-4 h-4" />
+                  </button>
+
+                  {syncEnabled && (
+                    <a
+                      href={buildGoogleCalendarUrl(task)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Googleカレンダーで開く"
+                      className="px-1.5 py-1 rounded-lg text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100"
+                    >
+                      連携
+                    </a>
+                  )}
+
                   <button
                     onClick={() => openEditModal(task)}
                     title="編集"
@@ -1394,6 +1451,33 @@
             </div>
           )}
 
+          {/* ポップアップがブロックされた場合のカレンダー連携バナー */}
+          {pendingCalendarTask && (
+            <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3 shadow-xl flex items-center justify-between gap-2">
+              <div className="text-xs font-bold">
+                「{pendingCalendarTask.title}」をGoogleカレンダーに保存できます
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={buildGoogleCalendarUrl(pendingCalendarTask)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setPendingCalendarTask(null)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold"
+                >
+                  開く
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPendingCalendarTask(null)}
+                  className="p-1 rounded-lg text-amber-700 hover:bg-amber-100"
+                >
+                  <Icon name="x" className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* ヘッダー */}
           <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
             <div className="max-w-5xl mx-auto px-4 h-13 py-2 flex items-center justify-between">
@@ -1422,8 +1506,8 @@
 
                 <button
                   onClick={() => {
-                    exportTasksToICS(filteredTasks);
-                    showToast('Googleカレンダー用(.ics)ファイルを出力しました');
+                    const count = exportTasksToICS(filteredTasks);
+                    showToast(`カレンダー保存ONの${count}件を(.ics)出力しました`);
                   }}
                   className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
                 >
@@ -2102,11 +2186,11 @@
             </div>
           )}
 
-          {/* タスク入力・編集モーダル（上部に保存ボタン配置・本タスクは完了日付と完了時間のみ・作業内容に任意時間帯） */}
+          {/* タスク入力・編集モーダル */}
           {isModalOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
               <div className="w-full max-w-lg bg-white rounded-t-3xl md:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
-                {/* 固定上部ヘッダー（ここにも保存するボタンを設置） */}
+                {/* 固定上部ヘッダー */}
                 <div className="px-5 pt-3.5 pb-3 border-b border-slate-200 bg-white shrink-0">
                   <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-2.5 md:hidden" />
                   <div className="flex items-center justify-between gap-2">
@@ -2172,6 +2256,30 @@
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500"
                       required
                     />
+                  </div>
+
+                  {/* カレンダー自動保存トグル（デフォルトON / 除外可能） */}
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-amber-50/80 border border-amber-200/90">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+                        <Icon name={formSyncToCalendar ? 'calendar' : 'calendarOff'} className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>{formSyncToCalendar ? 'カレンダーに自動保存する（ON）' : 'カレンダーに保存しない（OFF）'}</span>
+                      </div>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        {formSyncToCalendar
+                          ? '保存時にGoogleカレンダー連携を開きます（.ics出力にも含まれます）。'
+                          : 'このタスクはカレンダーに保存・出力されません。'}
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={!formSyncToCalendar}
+                        onChange={(e) => setFormSyncToCalendar(!e.target.checked)}
+                        className="w-4 h-4 rounded accent-slate-700 cursor-pointer"
+                      />
+                      <span className="text-xs font-bold text-slate-800">保存しない</span>
+                    </label>
                   </div>
 
                   {/* 本タスク：完了日付と完了時間のみ */}
@@ -2244,7 +2352,6 @@
                       </span>
                     </div>
 
-                    {/* 新規作業項目追加ボックス */}
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-2">
                       <input
                         type="text"
@@ -2285,7 +2392,6 @@
                         />
                       </div>
 
-                      {/* 作業項目の時間帯（任意） */}
                       <div className="flex flex-wrap items-center gap-1.5 bg-sky-50/70 px-2.5 py-1.5 rounded-lg border border-sky-200/80">
                         <span className="text-[11px] font-bold text-sky-800 shrink-0">時間帯(任意):</span>
                         <input
@@ -2338,7 +2444,6 @@
                       </button>
                     </div>
 
-                    {/* 追加済み作業項目一覧 */}
                     {formSubtasks.length > 0 ? (
                       <div className="space-y-2.5">
                         {formSubtasks.map((sub, idx) => (
@@ -2411,7 +2516,6 @@
                                 </div>
                               </div>
 
-                              {/* 時間帯（任意） */}
                               <div className="flex flex-wrap items-center gap-1.5 bg-sky-50/70 px-2 py-1 rounded-lg border border-sky-200/80">
                                 <Icon name="clock" className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                                 <span className="text-[11px] font-bold text-sky-800 shrink-0">時間帯(任意):</span>
@@ -2442,7 +2546,6 @@
                                 )}
                               </div>
 
-                              {/* 準備するもの */}
                               <div className="flex items-center gap-1.5 bg-amber-50/70 px-2 py-1 rounded-lg border border-amber-200/70">
                                 <Icon name="bag" className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                 <input
@@ -2463,7 +2566,6 @@
                       </p>
                     )}
 
-                    {/* 全体の進捗率表示バー */}
                     <div>
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="font-bold text-slate-700">全体の進捗率</span>
@@ -2581,25 +2683,27 @@
                       </button>
                     )}
 
-                    <a
-                      href={buildGoogleCalendarUrl({
-                        title: formTitle || '新しい予定',
-                        category: formCategory,
-                        status: formStatus,
-                        progress: formProgress,
-                        date: formDate,
-                        dueTime: formDueTime,
-                        subtasks: formSubtasks,
-                        memo: formMemo,
-                        attachments: formAttachments
-                      })}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 py-3 px-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-xs flex items-center justify-center gap-1.5"
-                    >
-                      <Icon name="calendar" className="w-4 h-4 text-amber-600" />
-                      <span>Googleカレンダーへ</span>
-                    </a>
+                    {formSyncToCalendar && (
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: formTitle || '新しい予定',
+                          category: formCategory,
+                          status: formStatus,
+                          progress: formProgress,
+                          date: formDate,
+                          dueTime: formDueTime,
+                          subtasks: formSubtasks,
+                          memo: formMemo,
+                          attachments: formAttachments
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-3 px-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Icon name="calendar" className="w-4 h-4 text-amber-600" />
+                        <span>Googleカレンダーへ</span>
+                      </a>
+                    )}
 
                     <button
                       type="submit"
