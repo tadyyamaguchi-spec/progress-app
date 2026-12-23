@@ -49,7 +49,7 @@
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useEffect, useMemo } = React;
+    const { useState, useEffect, useMemo, useRef } = React;
 
     // =========================================================================
     // ★ クラウド同期設定（PCとiPhoneでリアルタイム同期したい場合）
@@ -104,6 +104,19 @@
       if (!APPS_SCRIPT_CALENDAR_URL || !APPS_SCRIPT_CALENDAR_URL.startsWith('http')) return null;
       if (action === 'upsert' && !isCalendarSyncEnabled(task)) return null;
 
+      const normalizedSubtasks = (task.subtasks || [])
+        .filter((s) => s && (s.text || '').trim() !== '' && s.dueDate)
+        .map((s) => ({
+          id: s.id,
+          text: s.text,
+          done: Boolean(s.done),
+          dueDate: s.dueDate,
+          startTime: s.startTime || '',
+          endTime: s.endTime || '',
+          assigneeNote: s.assigneeNote || '',
+          prepItems: s.prepItems || ''
+        }));
+
       try {
         const res = await fetch(APPS_SCRIPT_CALENDAR_URL, {
           method: 'POST',
@@ -124,6 +137,7 @@
               subtasks: task.subtasks || [],
               memo: task.memo || ''
             },
+            subtasks: normalizedSubtasks,
             overwriteConflicts,
             conflictTaskIds
           })
@@ -151,7 +165,6 @@
       return { start, end };
     };
 
-    // カレンダー保存ONのタスク同士で「被り」を検出する
     const findConflictingCalendarTasks = (candidateTask, allTasks) => {
       if (!isCalendarSyncEnabled(candidateTask) || !candidateTask.date) return [];
       const candInterval = getTaskIntervalMinutes(candidateTask);
@@ -165,12 +178,10 @@
         if (candInterval && existingInterval) {
           return candInterval.start < existingInterval.end && existingInterval.start < candInterval.end;
         }
-        // 時刻未指定の場合は同日・同カテゴリを被り候補とする
         return existing.category === candidateTask.category;
       });
     };
 
-    // タスクID単位で最新データを統合（マージ）する関数
     const mergeTaskLists = (localList, cloudList, deletedIds = []) => {
       const deletedSet = new Set(deletedIds || []);
       const map = new Map();
@@ -190,7 +201,6 @@
       return Array.from(map.values());
     };
 
-    // 日課ID単位で最新データを統合（マージ）する関数
     const mergeHabitLists = (localList, cloudList, deletedHabitIds = []) => {
       const deletedSet = new Set(deletedHabitIds || []);
       const map = new Map();
@@ -210,7 +220,6 @@
       return Array.from(map.values());
     };
 
-    // --- シンプルなSVGアイコンコンポーネント ---
     const Icon = ({ name, className = "w-5 h-5" }) => {
       const icons = {
         briefcase: <><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></>,
@@ -245,7 +254,6 @@
       );
     };
 
-    // --- 日付ユーティリティ ---
     const formatDate = (date) => {
       const y = date.getFullYear();
       const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -287,29 +295,10 @@
       return { progress, status };
     };
 
-    // --- 初期サンプルデータ ---
     const INITIAL_HABITS = [
-      {
-        id: 'habit-1',
-        title: '朝のストレッチ・水分補給',
-        category: 'private',
-        completedDates: [],
-        updatedAt: Date.now()
-      },
-      {
-        id: 'habit-2',
-        title: '業務タスク・メールの優先順位確認',
-        category: 'work',
-        completedDates: [],
-        updatedAt: Date.now()
-      },
-      {
-        id: 'habit-3',
-        title: 'ランニングまたはウォーキング',
-        category: 'private',
-        completedDates: [],
-        updatedAt: Date.now()
-      }
+      { id: 'habit-1', title: '朝のストレッチ・水分補給', category: 'private', completedDates: [], updatedAt: Date.now() },
+      { id: 'habit-2', title: '業務タスク・メールの優先順位確認', category: 'work', completedDates: [], updatedAt: Date.now() },
+      { id: 'habit-3', title: 'ランニングまたはウォーキング', category: 'private', completedDates: [], updatedAt: Date.now() }
     ];
 
     const INITIAL_TASKS = [
@@ -370,7 +359,6 @@
       }
     ];
 
-    // --- GoogleカレンダーURL生成 ---
     const buildGoogleCalendarUrl = (task) => {
       const catLabel = task.category === 'work' ? '【仕事】' : '【プライベート】';
       const title = encodeURIComponent(`${catLabel}${task.title}（進捗:${task.progress}%）`);
@@ -410,7 +398,6 @@
       return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${details}`;
     };
 
-    // --- .ics 一括出力（カレンダー保存ONのタスクのみ対象・SEQUENCEで上書き更新対応） ---
     const exportTasksToICS = (tasks) => {
       const calendarTasks = (tasks || []).filter(isCalendarSyncEnabled);
       const lines = [
@@ -472,9 +459,6 @@
       return calendarTasks.length;
     };
 
-    // =========================================================================
-    // メインアプリケーション
-    // =========================================================================
     function App() {
       const STORAGE_KEY = 'wp_progress_tasks_v9';
       const HABITS_KEY = 'wp_progress_habits_v1';
@@ -544,12 +528,13 @@
       const [pendingCalendarTask, setPendingCalendarTask] = useState(null);
       const [conflictPrompt, setConflictPrompt] = useState(null);
 
+      const subtaskSyncTimersRef = useRef({});
+
       const [syncCode, setSyncCode] = useState(() => localStorage.getItem(SYNC_CODE_KEY) || '');
       const [inputSyncCode, setInputSyncCode] = useState('');
       const [transferText, setTransferText] = useState('');
       const [cloudStatus, setCloudStatus] = useState('local');
 
-      // フォーム入力状態
       const [formTitle, setFormTitle] = useState('');
       const [formCategory, setFormCategory] = useState('work');
       const [formStatus, setFormStatus] = useState('todo');
@@ -699,7 +684,6 @@
         });
       };
 
-      // --- 毎日の日課 ---
       const filteredHabits = useMemo(() => {
         return habits.filter((h) => categoryFilter === 'all' || h.category === categoryFilter);
       }, [habits, categoryFilter]);
@@ -749,7 +733,6 @@
         showToast('日課を削除しました');
       };
 
-      // --- 集計統計 ---
       const stats = useMemo(() => {
         const calc = (list) => {
           const total = list.length;
@@ -764,7 +747,6 @@
         };
       }, [tasks]);
 
-      // --- 今日の作業項目 ---
       const todaySubtasks = useMemo(() => {
         const items = [];
         tasks.forEach((task) => {
@@ -800,7 +782,6 @@
         return { total, done };
       }, [tasks, categoryFilter, todayStr]);
 
-      // --- フィルタリング & セクション分割 ---
       const filteredTasks = useMemo(() => {
         return tasks
           .filter((t) => categoryFilter === 'all' || t.category === categoryFilter)
@@ -846,7 +827,6 @@
         setExpandedTaskIds(next);
       };
 
-      // --- カレンダー用スケジュールマップ ---
       const calendarEventsByDate = useMemo(() => {
         const map = {};
         filteredTasks.forEach((task) => {
@@ -883,7 +863,6 @@
         return map;
       }, [filteredTasks]);
 
-      // --- 添付ファイル追加・削除 ---
       const handleFileUpload = (e) => {
         const files = Array.from(e.target.files || []);
         if (files.length === 0) return;
@@ -915,7 +894,6 @@
         setFormAttachments((prev) => prev.filter((a) => a.id !== attId));
       };
 
-      // --- フォーム内サブタスク操作 ---
       const syncFormSubtasks = (nextSubtasks) => {
         setFormSubtasks(nextSubtasks);
         if (nextSubtasks.length > 0) {
@@ -980,7 +958,6 @@
         syncFormSubtasks(next);
       };
 
-      // --- モーダル開閉 ---
       const openCreateModal = (presetDate = null) => {
         const baseDate = presetDate || todayStr;
         setEditingTask(null);
@@ -1165,13 +1142,16 @@
 
       const toggleCardSyncToCalendar = (task) => {
         const nextSync = !isCalendarSyncEnabled(task);
-        updateTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? { ...t, syncToCalendar: nextSync, calendarSeq: (t.calendarSeq || 0) + 1, updatedAt: Date.now() }
-              : t
-          )
-        );
+        const updatedTask = {
+          ...task,
+          syncToCalendar: nextSync,
+          calendarSeq: (task.calendarSeq || 0) + 1,
+          updatedAt: Date.now()
+        };
+        updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+        if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith('http')) {
+          syncTaskToGoogleCalendarAPI(updatedTask, { action: nextSync ? 'upsert' : 'delete' });
+        }
         showToast(nextSync ? 'カレンダーに保存する設定にしました' : 'カレンダーに保存しない設定にしました');
       };
 
@@ -1180,32 +1160,45 @@
           s.id === subtaskId ? { ...s, done: !s.done } : s
         );
         const calc = calcProgressFromSubtasks(nextSubtasks, task.progress, task.status);
-        updateTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? {
-                  ...t,
-                  subtasks: nextSubtasks,
-                  progress: calc.progress,
-                  status: calc.status,
-                  calendarSeq: (t.calendarSeq || 0) + 1,
-                  updatedAt: Date.now()
-                }
-              : t
-          )
-        );
+        const updatedTask = {
+          ...task,
+          subtasks: nextSubtasks,
+          progress: calc.progress,
+          status: calc.status,
+          calendarSeq: (task.calendarSeq || 0) + 1,
+          updatedAt: Date.now()
+        };
+
+        updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+
+        if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith('http') && isCalendarSyncEnabled(updatedTask)) {
+          if (subtaskSyncTimersRef.current[task.id]) {
+            clearTimeout(subtaskSyncTimersRef.current[task.id]);
+          }
+          subtaskSyncTimersRef.current[task.id] = setTimeout(() => {
+            syncTaskToGoogleCalendarAPI(updatedTask, { action: 'upsert' }).then((result) => {
+              if (result && result.ok) {
+                showToast('サブタスクの完了状態をGoogleカレンダーに反映しました');
+              }
+            });
+          }, 350);
+        }
       };
 
       const changeStatusQuick = (task, nextStatus) => {
         const nextProgress =
           nextStatus === 'done' ? 100 : nextStatus === 'todo' ? 0 : task.progress === 0 || task.progress === 100 ? 50 : task.progress;
-        updateTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? { ...t, status: nextStatus, progress: nextProgress, calendarSeq: (t.calendarSeq || 0) + 1, updatedAt: Date.now() }
-              : t
-          )
-        );
+        const updatedTask = {
+          ...task,
+          status: nextStatus,
+          progress: nextProgress,
+          calendarSeq: (task.calendarSeq || 0) + 1,
+          updatedAt: Date.now()
+        };
+        updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+        if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith('http') && isCalendarSyncEnabled(updatedTask)) {
+          syncTaskToGoogleCalendarAPI(updatedTask, { action: 'upsert' });
+        }
       };
 
       const generateNewSyncCode = () => {
@@ -1616,7 +1609,6 @@
             </div>
           )}
 
-          {/* カレンダー被り 上書き保存確認モーダル */}
           {conflictPrompt && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
               <div className="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-4">
@@ -1682,7 +1674,6 @@
             </div>
           )}
 
-          {/* ヘッダー */}
           <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
             <div className="max-w-5xl mx-auto px-4 h-13 py-2 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1730,7 +1721,6 @@
             </div>
           </header>
 
-          {/* メインコンテンツ */}
           <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-3.5 space-y-4">
             <section className="grid grid-cols-3 gap-2 sm:gap-3">
               <button
@@ -2255,7 +2245,6 @@
             )}
           </main>
 
-          {/* スマホ下部固定ナビゲーション */}
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 bottom-nav-safe">
             <div className="grid grid-cols-4 items-center h-16 px-1">
               <button
@@ -2300,7 +2289,6 @@
             </div>
           </nav>
 
-          {/* 毎日の日課 追加・編集モーダル */}
           {isHabitManageOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
               <div className="w-full max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[88vh] overflow-y-auto animate-slide-up shadow-2xl">
@@ -2385,7 +2373,6 @@
             </div>
           )}
 
-          {/* タスク入力・編集モーダル */}
           {isModalOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
               <div className="w-full max-w-lg bg-white rounded-t-3xl md:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
@@ -2534,7 +2521,6 @@
                     </div>
                   </div>
 
-                  {/* 具体的な作業内容 */}
                   <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-extrabold text-slate-800">
@@ -2908,7 +2894,6 @@
             </div>
           )}
 
-          {/* 添付ファイルプレビューモーダル */}
           {previewAttachment && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4">
               <div className="w-full max-w-2xl bg-white rounded-2xl p-4 max-h-[88vh] flex flex-col shadow-2xl">
@@ -2967,7 +2952,6 @@
             </div>
           )}
 
-          {/* PC・iPhone データ同期モーダル */}
           {isSyncModalOpen && (
             <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs">
               <div className="w-full max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[90vh] overflow-y-auto animate-slide-up shadow-2xl">
