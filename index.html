@@ -3,25 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>進捗管理アプリ（Step A 反映版）</title>
+  <title>進捗管理アプリ（Step A 診断版）</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
-  <div id="root"></div>
+  <div id="root">読み込み中...</div>
+  <pre id="boot-error" style="display:none;margin:16px;padding:12px;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;border-radius:12px;white-space:pre-wrap;font-size:12px;"></pre>
 
-  <script type="text/babel">
+  <script>
+    (function () {
+      const box = document.getElementById("boot-error");
+      const showErr = (msg) => {
+        if (!box) return;
+        box.style.display = "block";
+        box.textContent += (box.textContent ? "\n\n" : "") + msg;
+      };
+      window.addEventListener("error", (e) => {
+        showErr("WindowError: " + (e.message || e.type) + " @ " + (e.filename || "") + ":" + (e.lineno || ""));
+      });
+      window.addEventListener("unhandledrejection", (e) => {
+        showErr("UnhandledRejection: " + String(e.reason));
+      });
+      setTimeout(() => {
+        const root = document.getElementById("root");
+        if (root && root.textContent === "読み込み中...") {
+          showErr("Reactがマウントされていません。CDNブロック・拡張機能・ファイル配置（index.htmlか別名か）を確認してください。");
+        }
+      }, 3000);
+    })();
+  </script>
+
+  <script type="text/babel" data-presets="react">
     const { useState, useEffect, useRef, useMemo } = React;
-
-    const APPS_SCRIPT_CALENDAR_URL =
-      "https://script.google.com/macros/s/AKfycbxKdRVfAl6ILSO5gsjxL1FlML3qyBpmSejvC0TndofLGJMalMMOaidLv7lS0Ft5xJ7pXg/exec";
-
-    // 本番の Firebase Realtime Database URL を維持してください
-    const FIREBASE_CONFIG = {
-      databaseURL: ""
-    };
 
     const STORAGE_KEYS = {
       TASKS: "wp_progress_tasks_v1",
@@ -49,7 +65,6 @@
       }
     };
 
-    // Step A: deleted メタデータと updatedAt を考慮したマージ関数
     const mergeDailyMemos = (localMemos, cloudMemos, localMeta = {}, cloudMeta = {}) => {
       const localObj = localMemos && typeof localMemos === "object" ? localMemos : {};
       const cloudObj = cloudMemos && typeof cloudMemos === "object" ? cloudMemos : {};
@@ -61,121 +76,87 @@
           ...Object.keys(cloudMeta || {})
         ])
       );
-
       const mergedMemos = {};
       const mergedMeta = {};
-
       allDates.forEach((dateKey) => {
         const lMeta = localMeta?.[dateKey] || { updatedAt: 0, deleted: false };
         const cMeta = cloudMeta?.[dateKey] || { updatedAt: 0, deleted: false };
         const winnerMeta = (cMeta.updatedAt || 0) > (lMeta.updatedAt || 0) ? cMeta : lMeta;
         mergedMeta[dateKey] = winnerMeta;
-
         if (winnerMeta.deleted) return;
-
         const lText = (localObj[dateKey] || "").trim();
         const cText = (cloudObj[dateKey] || "").trim();
-
         if (!lText && !cText) return;
-        if ((cMeta.updatedAt || 0) > (lMeta.updatedAt || 0) && cText) {
-          mergedMemos[dateKey] = cloudObj[dateKey];
-          return;
-        }
-        if ((lMeta.updatedAt || 0) > (cMeta.updatedAt || 0) && lText) {
-          mergedMemos[dateKey] = localObj[dateKey];
-          return;
-        }
-        if (!cText) mergedMemos[dateKey] = localObj[dateKey];
+        if ((cMeta.updatedAt || 0) > (lMeta.updatedAt || 0) && cText) mergedMemos[dateKey] = cloudObj[dateKey];
+        else if ((lMeta.updatedAt || 0) > (cMeta.updatedAt || 0) && lText) mergedMemos[dateKey] = localObj[dateKey];
+        else if (!cText) mergedMemos[dateKey] = localObj[dateKey];
         else if (!lText) mergedMemos[dateKey] = cloudObj[dateKey];
         else if (lText === cText) mergedMemos[dateKey] = localObj[dateKey];
         else if (cText.includes(lText)) mergedMemos[dateKey] = cloudObj[dateKey];
         else if (lText.includes(cText)) mergedMemos[dateKey] = localObj[dateKey];
         else mergedMemos[dateKey] = `${lText}\n\n${cText}`;
       });
-
       return { mergedMemos, mergedMeta };
     };
 
+    class ErrorBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { error: null };
+      }
+      static getDerivedStateFromError(error) {
+        return { error };
+      }
+      render() {
+        if (this.state.error) {
+          return (
+            <pre className="m-4 p-4 rounded-xl bg-red-50 text-red-900 border border-red-300 text-xs whitespace-pre-wrap">
+              RenderError: {String(this.state.error && this.state.error.stack || this.state.error)}
+            </pre>
+          );
+        }
+        return this.props.children;
+      }
+    }
+
     function App() {
       const todayStr = formatDateKey();
-      const [tasks, setTasks] = useState(() => loadJson(STORAGE_KEYS.TASKS, []));
-      const [habits, setHabits] = useState(() => loadJson(STORAGE_KEYS.HABITS, []));
-      const [deletedIds, setDeletedIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_IDS, []));
-      const [deletedHabitIds, setDeletedHabitIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_HABIT_IDS, []));
-      const [syncCode, setSyncCode] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
-
-      // Step A: デイリーメモ State & メタデータ State
       const [dailyMemos, setDailyMemos] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMOS, {}));
       const [dailyMemoMeta, setDailyMemoMeta] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMO_META, {}));
-
-      // Step A: 最新 State を保持する useRef
       const latestDailyMemosRef = useRef(dailyMemos);
       const latestDailyMemoMetaRef = useRef(dailyMemoMeta);
 
+      useEffect(() => { latestDailyMemosRef.current = dailyMemos; }, [dailyMemos]);
+      useEffect(() => { latestDailyMemoMetaRef.current = dailyMemoMeta; }, [dailyMemoMeta]);
+
       useEffect(() => {
-        latestDailyMemosRef.current = dailyMemos;
+        try { localStorage.setItem(STORAGE_KEYS.DAILY_MEMOS, JSON.stringify(dailyMemos)); } catch (e) { console.error(e); }
       }, [dailyMemos]);
 
       useEffect(() => {
-        latestDailyMemoMetaRef.current = dailyMemoMeta;
+        try { localStorage.setItem(STORAGE_KEYS.DAILY_MEMO_META, JSON.stringify(dailyMemoMeta)); } catch (e) { console.error(e); }
       }, [dailyMemoMeta]);
-
-      // Step A: localStorage 保存用 useEffect
-      useEffect(() => {
-        try {
-          localStorage.setItem(STORAGE_KEYS.DAILY_MEMOS, JSON.stringify(dailyMemos));
-        } catch (e) {
-          console.error(e);
-        }
-      }, [dailyMemos]);
-
-      useEffect(() => {
-        try {
-          localStorage.setItem(STORAGE_KEYS.DAILY_MEMO_META, JSON.stringify(dailyMemoMeta));
-        } catch (e) {
-          console.error(e);
-        }
-      }, [dailyMemoMeta]);
-
-      useEffect(() => {
-        try {
-          localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
-          localStorage.setItem(STORAGE_KEYS.HABITS, JSON.stringify(habits));
-          localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
-          localStorage.setItem(STORAGE_KEYS.DELETED_HABIT_IDS, JSON.stringify(deletedHabitIds));
-        } catch (e) {
-          console.error(e);
-        }
-      }, [tasks, habits, deletedIds, deletedHabitIds]);
 
       const memoCount = useMemo(
-        () => Object.keys(dailyMemos).filter((k) => (dailyMemos[k] || "").trim()).length,
+        () => Object.keys(dailyMemos || {}).filter((k) => (dailyMemos[k] || "").trim()).length,
         [dailyMemos]
       );
 
       return (
-        <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
-          <header className="bg-white rounded-2xl border border-slate-200 p-4">
-            <h1 className="text-lg font-extrabold">進捗管理アプリ（Step A 確認版）</h1>
-            <p className="text-xs text-slate-500 mt-1">
-              今日: {todayStr} / 同期コード: {syncCode || "未設定"} / 保存済みメモ日数: {memoCount}日
-            </p>
-          </header>
-
-          <section className="bg-white rounded-2xl border border-slate-200 p-4 text-sm space-y-2">
-            <div className="font-bold">Step A 反映内容</div>
-            <ul className="list-disc pl-5 text-xs text-slate-600 space-y-1">
-              <li><code>mergeDailyMemos</code>（<code>deleted</code> と <code>updatedAt</code> 対応）を追加</li>
-              <li><code>dailyMemos</code> / <code>dailyMemoMeta</code> State を追加</li>
-              <li><code>latestDailyMemosRef</code> / <code>latestDailyMemoMetaRef</code> を追加</li>
-              <li><code>localStorage</code> 保存用 <code>useEffect</code> を追加</li>
-            </ul>
-          </section>
+        <div className="max-w-3xl mx-auto p-6 space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4">
+            <h1 className="text-lg font-extrabold">Step A 診断版（表示OK）</h1>
+            <p className="text-xs text-slate-500 mt-1">今日: {todayStr} / 保存済みメモ日数: {memoCount}日</p>
+          </div>
         </div>
       );
     }
 
-    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+    ReactDOM.createRoot(document.getElementById("root")).render(
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    );
   </script>
 </body>
 </html>
