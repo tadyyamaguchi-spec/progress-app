@@ -2,13 +2,44 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>進捗管理アプリ（Step D + E Babel不使用版）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="進捗カレンダー" />
+  <title>仕事・プライベート進捗管理 & Googleカレンダー連携</title>
+
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+      background-color: #f8fafc;
+      overscroll-behavior-y: none;
+    }
+    input, textarea, select {
+      font-size: 16px !important;
+    }
+    .pb-safe {
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    }
+    .bottom-nav-safe {
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.5; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-900 min-h-screen">
+<body class="text-slate-800 antialiased">
   <div id="root">読み込み中...</div>
   <pre id="boot-error" style="display:none;margin:16px;padding:12px;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;border-radius:12px;white-space:pre-wrap;font-size:12px;"></pre>
 
@@ -32,38 +63,86 @@
   <script>
     (function () {
       const h = React.createElement;
-      const { useState, useEffect, useRef, useMemo } = React;
+      const { useState, useEffect, useMemo, useRef } = React;
+
+      const FIREBASE_CONFIG = {
+        apiKey: "",
+        authDomain: "",
+        databaseURL: "https://progress-9f58f-default-rtdb.firebaseio.com/",
+        projectId: "",
+        storageBucket: "",
+        messagingSenderId: "",
+        appId: ""
+      };
 
       const APPS_SCRIPT_CALENDAR_URL =
         "https://script.google.com/macros/s/AKfycbxKdRVfAl6ILSO5gsjxL1FlML3qyBpmSejvC0TndofLGJMalMMOaidLv7lS0Ft5xJ7pXg/exec";
 
-      // 本番の Firebase Realtime Database URL（例: https://xxx.firebaseio.com）を設定してください
-      const FIREBASE_CONFIG = {
-        databaseURL: "https://progress-9f58f-default-rtdb.firebaseio.com/"
-      };
+      const MAX_FILE_BYTES = 1.5 * 1024 * 1024;
 
       const STORAGE_KEYS = {
-        TASKS: "wp_progress_tasks_v1",
+        TASKS: "wp_progress_tasks_v9",
         HABITS: "wp_progress_habits_v1",
-        DAILY_MEMOS: "wp_progress_daily_memos_v1",
-        DAILY_MEMO_META: "wp_progress_daily_memo_meta_v1",
+        DELETED_IDS: "wp_progress_deleted_v1",
+        DELETED_HABITS: "wp_progress_deleted_habits_v1",
         SYNC_CODE: "wp_progress_sync_code_v1",
-        DELETED_IDS: "wp_progress_deleted_ids_v1",
-        DELETED_HABIT_IDS: "wp_progress_deleted_habit_ids_v1"
+        DAILY_MEMOS: "wp_progress_daily_memos_v1",
+        DAILY_MEMO_META: "wp_progress_daily_memo_meta_v1"
       };
 
-      const formatDateKey = (date = new Date()) => {
+      const formatDate = (date) => {
         const y = date.getFullYear();
         const m = String(date.getMonth() + 1).padStart(2, "0");
         const d = String(date.getDate()).padStart(2, "0");
         return `${y}-${m}-${d}`;
       };
 
-      const parseDateKey = (dateKey) => {
-        const [y, m, d] = (dateKey || "").split("-").map(Number);
-        if (!y || !m || !d) return new Date();
-        return new Date(y, m - 1, d);
+      const getOffsetDate = (days) => {
+        const d = new Date();
+        d.setDate(d.getDate() + days);
+        return formatDate(d);
       };
+
+      const getWeekendDate = () => {
+        const d = new Date();
+        const day = d.getDay();
+        const diff = day === 6 ? 0 : 6 - day;
+        d.setDate(d.getDate() + diff);
+        return formatDate(d);
+      };
+
+      const addOneHour = (timeStr) => {
+        const [hStr, mStr] = (timeStr || "09:00").split(":");
+        const hr = Math.min(23, (Number(hStr) || 0) + 1);
+        return `${String(hr).padStart(2, "0")}:${mStr || "00"}`;
+      };
+
+      const formatFileSize = (bytes) => {
+        if (!bytes && bytes !== 0) return "";
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+      };
+
+      const downloadAttachment = (att) => {
+        if (!att || !att.dataUrl) return;
+        const a = document.createElement("a");
+        a.href = att.dataUrl;
+        a.download = att.name || "attachment";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      };
+
+      const formatSubtaskTimeRange = (sub) => {
+        if (!sub) return "";
+        if (sub.startTime && sub.endTime) return `${sub.startTime}〜${sub.endTime}`;
+        if (sub.startTime) return `${sub.startTime}〜`;
+        if (sub.endTime) return `〜${sub.endTime}`;
+        return "";
+      };
+
+      const isCalendarSyncEnabled = (task) => task?.syncToCalendar !== false;
 
       const loadJson = (key, fallback) => {
         try {
@@ -108,16 +187,325 @@
         return { mergedMemos, mergedMeta };
       };
 
-      const buildMonthCells = (year, monthIndex) => {
-        const firstDay = new Date(year, monthIndex, 1);
-        const startWeekday = firstDay.getDay();
-        const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-        const cells = [];
-        for (let i = 0; i < startWeekday; i += 1) cells.push(null);
-        for (let d = 1; d <= daysInMonth; d += 1) {
-          cells.push(formatDateKey(new Date(year, monthIndex, d)));
+      const syncTaskToGoogleCalendarAPI = async (
+        task,
+        { action = "upsert", overwriteConflicts = false, conflictTaskIds = [] } = {}
+      ) => {
+        if (!APPS_SCRIPT_CALENDAR_URL || !APPS_SCRIPT_CALENDAR_URL.startsWith("http")) return null;
+        if (action === "upsert" && !isCalendarSyncEnabled(task)) return null;
+
+        const normalizedSubtasks = (task.subtasks || [])
+          .filter((s) => s && (s.text || "").trim() !== "" && s.dueDate)
+          .map((s) => ({
+            id: s.id,
+            text: s.text,
+            done: Boolean(s.done),
+            dueDate: s.dueDate,
+            startTime: s.startTime || "",
+            endTime: s.endTime || "",
+            assigneeNote: s.assigneeNote || "",
+            prepItems: s.prepItems || ""
+          }));
+
+        try {
+          const res = await fetch(APPS_SCRIPT_CALENDAR_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              action,
+              task: {
+                id: task.id,
+                title: task.title,
+                category: task.category,
+                status: task.status,
+                progress: task.progress,
+                date: task.date,
+                dueTime: task.dueTime,
+                startTime: task.startTime || "",
+                endTime: task.endTime || "",
+                syncToCalendar: isCalendarSyncEnabled(task),
+                subtasks: task.subtasks || [],
+                memo: task.memo || ""
+              },
+              subtasks: normalizedSubtasks,
+              overwriteConflicts,
+              conflictTaskIds
+            })
+          });
+          return await res.json();
+        } catch (err) {
+          console.error("Google Calendar API sync failed:", err);
+          return null;
         }
-        return cells;
+      };
+
+      const timeToMinutes = (timeStr) => {
+        if (!timeStr || !timeStr.includes(":")) return null;
+        const [hr, min] = timeStr.split(":").map(Number);
+        if (Number.isNaN(hr) || Number.isNaN(min)) return null;
+        return hr * 60 + min;
+      };
+
+      const getTaskIntervalMinutes = (task) => {
+        const baseTime = task.dueTime || task.endTime || task.startTime || "";
+        const start = timeToMinutes(task.startTime || baseTime);
+        if (start === null) return null;
+        const endRaw = timeToMinutes(task.endTime || "");
+        const end = endRaw !== null && endRaw > start ? endRaw : start + 60;
+        return { start, end };
+      };
+
+      const findConflictingCalendarTasks = (candidateTask, allTasks) => {
+        if (!isCalendarSyncEnabled(candidateTask) || !candidateTask.date) return [];
+        const candInterval = getTaskIntervalMinutes(candidateTask);
+        return (allTasks || []).filter((existing) => {
+          if (!existing || existing.id === candidateTask.id) return false;
+          if (!isCalendarSyncEnabled(existing)) return false;
+          if (existing.date !== candidateTask.date) return false;
+          const existingInterval = getTaskIntervalMinutes(existing);
+          if (candInterval && existingInterval) {
+            return candInterval.start < existingInterval.end && existingInterval.start < candInterval.end;
+          }
+          return existing.category === candidateTask.category;
+        });
+      };
+
+      const mergeTaskLists = (localList, cloudList, deletedIds = []) => {
+        const deletedSet = new Set(deletedIds || []);
+        const map = new Map();
+        (localList || []).forEach((t) => {
+          if (t && t.id && !deletedSet.has(t.id)) map.set(t.id, t);
+        });
+        (cloudList || []).forEach((t) => {
+          if (t && t.id && !deletedSet.has(t.id)) {
+            const existing = map.get(t.id);
+            if (!existing || (t.updatedAt || 0) > (existing.updatedAt || 0)) map.set(t.id, t);
+          }
+        });
+        return Array.from(map.values());
+      };
+
+      const mergeHabitLists = (localList, cloudList, deletedHabitIds = []) => {
+        const deletedSet = new Set(deletedHabitIds || []);
+        const map = new Map();
+        (localList || []).forEach((item) => {
+          if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, item);
+        });
+        (cloudList || []).forEach((item) => {
+          if (item && item.id && !deletedSet.has(item.id)) {
+            const existing = map.get(item.id);
+            if (!existing || (item.updatedAt || 0) > (existing.updatedAt || 0)) map.set(item.id, item);
+          }
+        });
+        return Array.from(map.values());
+      };
+
+      const calcProgressFromSubtasks = (subtasks, fallbackProgress = 0, fallbackStatus = "todo") => {
+        const validItems = (subtasks || []).filter((s) => (s.text || "").trim() !== "");
+        if (validItems.length === 0) {
+          return { progress: Number(fallbackProgress) || 0, status: fallbackStatus };
+        }
+        const doneCount = validItems.filter((s) => Boolean(s.done)).length;
+        const progress = Math.round((doneCount / validItems.length) * 100);
+        const status = progress === 100 ? "done" : progress > 0 ? "in_progress" : "todo";
+        return { progress, status };
+      };
+
+      const INITIAL_HABITS = [
+        { id: "habit-1", title: "朝のストレッチ・水分補給", category: "private", completedDates: [], updatedAt: Date.now() },
+        { id: "habit-2", title: "業務タスク・メールの優先順位確認", category: "work", completedDates: [], updatedAt: Date.now() },
+        { id: "habit-3", title: "ランニングまたはウォーキング", category: "private", completedDates: [], updatedAt: Date.now() }
+      ];
+
+      const INITIAL_TASKS = [
+        {
+          id: "task-1",
+          title: "月次レポート・資料作成",
+          category: "work",
+          status: "in_progress",
+          progress: 33,
+          date: getOffsetDate(2),
+          dueTime: "17:00",
+          syncToCalendar: true,
+          calendarSeq: 0,
+          subtasks: [
+            { id: "sub-1", text: "売上・進捗データの集計", done: true, dueDate: getOffsetDate(-1), startTime: "09:30", endTime: "10:30", assigneeNote: "自分", prepItems: "経理CSVデータ、前月比シート" },
+            { id: "sub-2", text: "要因分析と改善案の整理", done: false, dueDate: getOffsetDate(0), startTime: "14:00", endTime: "15:30", assigneeNote: "田中さん確認", prepItems: "分析テンプレート" },
+            { id: "sub-3", text: "共有用スライドの最終確認", done: false, dueDate: getOffsetDate(2), startTime: "", endTime: "", assigneeNote: "会議前日までにPDF化", prepItems: "発表用PC、配布資料データ" }
+          ],
+          memo: "完了日付までに共有を完了させる。",
+          attachments: [],
+          updatedAt: Date.now()
+        },
+        {
+          id: "task-2",
+          title: "クライアント定例ミーティング",
+          category: "work",
+          status: "todo",
+          progress: 0,
+          date: getOffsetDate(3),
+          dueTime: "15:00",
+          syncToCalendar: true,
+          calendarSeq: 0,
+          subtasks: [
+            { id: "sub-4", text: "議題リストの作成", done: false, dueDate: getOffsetDate(1), startTime: "", endTime: "", assigneeNote: "自分", prepItems: "前回議事録" },
+            { id: "sub-5", text: "Googleカレンダー招待の送付", done: false, dueDate: getOffsetDate(2), startTime: "10:00", endTime: "10:30", assigneeNote: "佐藤さん・先方担当宛", prepItems: "オンライン会議URL" }
+          ],
+          memo: "来月のスケジュール案を事前共有する。",
+          attachments: [],
+          updatedAt: Date.now()
+        },
+        {
+          id: "task-3",
+          title: "週末のトレーニング・ランニング",
+          category: "private",
+          status: "todo",
+          progress: 0,
+          date: getWeekendDate(),
+          dueTime: "10:00",
+          syncToCalendar: true,
+          calendarSeq: 0,
+          subtasks: [
+            { id: "sub-6", text: "装備・補給の準備", done: false, dueDate: getOffsetDate(0), startTime: "", endTime: "", assigneeNote: "自分", prepItems: "ランニングシューズ、ウェア、ドリンク" },
+            { id: "sub-7", text: "10kmペース走（4:55/km目安）", done: false, dueDate: getWeekendDate(), startTime: "08:30", endTime: "10:00", assigneeNote: "公園周回コース", prepItems: "GPSウォッチ、タオル" }
+          ],
+          memo: "水分補給とクールダウンを忘れずに。",
+          attachments: [],
+          updatedAt: Date.now()
+        }
+      ];
+
+      const buildGoogleCalendarUrl = (task) => {
+        const catLabel = task.category === "work" ? "【仕事】" : "【プライベート】";
+        const title = encodeURIComponent(`${catLabel}${task.title}（進捗:${task.progress}%）`);
+        const dateStr = (task.date || formatDate(new Date())).replace(/-/g, "");
+        const baseTime = task.dueTime || task.endTime || task.startTime || "17:00";
+        const startStr = baseTime.replace(":", "") + "00";
+        const endStr = addOneHour(baseTime).replace(":", "") + "00";
+        const dates = `${dateStr}T${startStr}/${dateStr}T${endStr}`;
+        const statusText = task.status === "done" ? "完了" : task.status === "in_progress" ? "進行中" : "未着手";
+        const subText = (task.subtasks || [])
+          .map((s) => {
+            const timeRange = formatSubtaskTimeRange(s);
+            const meta = [
+              s.dueDate ? `完了日:${s.dueDate}` : "",
+              timeRange ? `時間帯:${timeRange}` : "",
+              s.assigneeNote ? `担当/メモ:${s.assigneeNote}` : "",
+              s.prepItems ? `準備するもの:${s.prepItems}` : ""
+            ].filter(Boolean).join(" / ");
+            return `${s.done ? "☑" : "☐"} ${s.text}${meta ? `（${meta}）` : ""}`;
+          })
+          .join("\n");
+        const attNames = (task.attachments || []).map((a) => a.name).join(", ");
+        const dueTimeLabel = task.dueTime || task.endTime || "";
+        const details = encodeURIComponent(
+          `■ カテゴリ: ${task.category === "work" ? "仕事" : "プライベート"}\n` +
+          `■ 全体完了期限: ${task.date}${dueTimeLabel ? ` ${dueTimeLabel}` : ""}\n` +
+          `■ ステータス: ${statusText}（進捗率: ${task.progress}%）\n` +
+          (subText ? `■ 具体的な作業内容:\n${subText}\n` : "") +
+          `■ 補足・メモ:\n${task.memo || "なし"}` +
+          (attNames ? `\n■ 添付ファイル: ${attNames}` : "")
+        );
+        return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${details}`;
+      };
+
+      const exportTasksToICS = (tasks) => {
+        const calendarTasks = (tasks || []).filter(isCalendarSyncEnabled);
+        const lines = [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//WorkPrivateProgressManager//JP",
+          "CALSCALE:GREGORIAN",
+          "METHOD:PUBLISH"
+        ];
+        calendarTasks.forEach((task) => {
+          const catLabel = task.category === "work" ? "【仕事】" : "【プライベート】";
+          const dateStr = (task.date || formatDate(new Date())).replace(/-/g, "");
+          const baseTime = task.dueTime || task.endTime || task.startTime || "17:00";
+          const startStr = baseTime.replace(":", "") + "00";
+          const endStr = addOneHour(baseTime).replace(":", "") + "00";
+          const statusText = task.status === "done" ? "完了" : task.status === "in_progress" ? "進行中" : "未着手";
+          const subLines = (task.subtasks || [])
+            .map((s) => {
+              const timeRange = formatSubtaskTimeRange(s);
+              const meta = [
+                s.dueDate ? `完了日:${s.dueDate}` : "",
+                timeRange ? `時間帯:${timeRange}` : "",
+                s.assigneeNote ? `担当/メモ:${s.assigneeNote}` : "",
+                s.prepItems ? `準備するもの:${s.prepItems}` : ""
+              ].filter(Boolean).join(" / ");
+              return `${s.done ? "[完了]" : "[未完了]"} ${s.text}${meta ? ` (${meta})` : ""}`;
+            })
+            .join("\\n");
+          const dueTimeLabel = task.dueTime || task.endTime || "";
+          const desc =
+            `完了期限: ${task.date}${dueTimeLabel ? ` ${dueTimeLabel}` : ""}\\nステータス: ${statusText} (${task.progress}%)` +
+            (subLines ? `\\n作業内容:\\n${subLines}` : "") +
+            `\\nメモ: ${(task.memo || "").replace(/\n/g, "\\n")}`;
+          const uid = task.calendarUid || `${task.id}@progress-tracker.local`;
+          const seq = Number(task.calendarSeq || 0);
+          lines.push("BEGIN:VEVENT");
+          lines.push(`UID:${uid}`);
+          lines.push(`SEQUENCE:${seq}`);
+          lines.push(`DTSTAMP:${dateStr}T000000Z`);
+          lines.push(`DTSTART;TZID=Asia/Tokyo:${dateStr}T${startStr}`);
+          lines.push(`DTEND;TZID=Asia/Tokyo:${dateStr}T${endStr}`);
+          lines.push(`SUMMARY:${catLabel}${task.title} (${task.progress}%)`);
+          lines.push(`DESCRIPTION:${desc}`);
+          lines.push("END:VEVENT");
+        });
+        lines.push("END:VCALENDAR");
+        const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `tasks_${formatDate(new Date())}.ics`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return calendarTasks.length;
+      };
+
+      const Icon = ({ name, className = "w-5 h-5" }) => {
+        const paths = {
+          briefcase: [h("rect", { width: "20", height: "14", x: "2", y: "7", rx: "2", ry: "2" }), h("path", { d: "M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" })],
+          home: [h("path", { d: "m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }), h("polyline", { points: "9 22 9 12 15 12 15 22" })],
+          calendar: [h("rect", { width: "18", height: "18", x: "3", y: "4", rx: "2", ry: "2" }), h("line", { x1: "16", x2: "16", y1: "2", y2: "6" }), h("line", { x1: "8", x2: "8", y1: "2", y2: "6" }), h("line", { x1: "3", x2: "21", y1: "10", y2: "10" })],
+          calendarOff: [h("path", { d: "M4.5 4.5A2 2 0 0 0 3 6.5v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2" }), h("path", { d: "M16 2v4" }), h("path", { d: "M8 2v4" }), h("path", { d: "M3 10h7" }), h("path", { d: "m2 2 20 20" })],
+          sun: [h("circle", { cx: "12", cy: "12", r: "4" }), h("path", { d: "M12 2v2" }), h("path", { d: "M12 20v2" }), h("path", { d: "m4.93 4.93 1.41 1.41" }), h("path", { d: "m17.66 17.66 1.41 1.41" }), h("path", { d: "M2 12h2" }), h("path", { d: "M20 12h2" }), h("path", { d: "m6.34 17.66-1.41 1.41" }), h("path", { d: "m19.07 4.93-1.41 1.41" })],
+          repeat: [h("path", { d: "m17 2 4 4-4 4" }), h("path", { d: "M3 11v-1a4 4 0 0 1 4-4h14" }), h("path", { d: "m7 22-4-4 4-4" }), h("path", { d: "M21 13v1a4 4 0 0 1-4 4H3" })],
+          plus: [h("line", { x1: "12", x2: "12", y1: "5", y2: "19" }), h("line", { x1: "5", x2: "19", y1: "12", y2: "12" })],
+          clock: [h("circle", { cx: "12", cy: "12", r: "10" }), h("polyline", { points: "12 6 12 12 16 14" })],
+          trash: [h("polyline", { points: "3 6 5 6 21 6" }), h("path", { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" })],
+          edit: [h("path", { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }), h("path", { d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" })],
+          download: [h("path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }), h("polyline", { points: "7 10 12 15 17 10" }), h("line", { x1: "12", x2: "12", y1: "15", y2: "3" })],
+          cloud: [h("path", { d: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" })],
+          x: [h("line", { x1: "18", x2: "6", y1: "6", y2: "18" }), h("line", { x1: "6", x2: "18", y1: "6", y2: "18" })],
+          list: [h("line", { x1: "8", x2: "21", y1: "6", y2: "6" }), h("line", { x1: "8", x2: "21", y1: "12", y2: "12" }), h("line", { x1: "8", x2: "21", y1: "18", y2: "18" }), h("line", { x1: "3", x2: "3.01", y1: "6", y2: "6" }), h("line", { x1: "3", x2: "3.01", y1: "12", y2: "12" }), h("line", { x1: "3", x2: "3.01", y1: "18", y2: "18" })],
+          chevronLeft: [h("polyline", { points: "15 18 9 12 15 6" })],
+          chevronRight: [h("polyline", { points: "9 18 15 12 9 6" })],
+          chevronUp: [h("polyline", { points: "18 15 12 9 6 15" })],
+          chevronDown: [h("polyline", { points: "6 9 12 15 18 9" })],
+          user: [h("path", { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }), h("circle", { cx: "12", cy: "7", r: "4" })],
+          bag: [h("path", { d: "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" }), h("line", { x1: "3", x2: "21", y1: "6", y2: "6" }), h("path", { d: "M16 10a4 4 0 0 1-8 0" })],
+          paperclip: [h("path", { d: "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" })],
+          fileText: [h("path", { d: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" }), h("polyline", { points: "14 2 14 8 20 8" }), h("line", { x1: "16", x2: "8", y1: "13", y2: "13" }), h("line", { x1: "16", x2: "8", y1: "17", y2: "17" })],
+          copy: [h("rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })]
+        };
+        return h(
+          "svg",
+          {
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: "2",
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            className
+          },
+          ...(paths[name] || [])
+        );
       };
 
       class ErrorBoundary extends React.Component {
@@ -141,38 +529,103 @@
       }
 
       function App() {
-        const todayStr = formatDateKey();
-        const nowDate = parseDateKey(todayStr);
-        const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.trim());
+        const [tasks, setTasks] = useState(() => {
+          const saved =
+            localStorage.getItem(STORAGE_KEYS.TASKS) ||
+            localStorage.getItem("wp_progress_tasks_v8") ||
+            localStorage.getItem("wp_progress_tasks_v7") ||
+            localStorage.getItem("wp_progress_tasks_v6");
+          if (saved) {
+            try { return JSON.parse(saved); } catch { return INITIAL_TASKS; }
+          }
+          return INITIAL_TASKS;
+        });
 
-        const [activeTab, setActiveTab] = useState("home"); // "home" | "calendar"
-        const [tasks, setTasks] = useState(() => loadJson(STORAGE_KEYS.TASKS, []));
-        const [habits, setHabits] = useState(() => loadJson(STORAGE_KEYS.HABITS, []));
+        const [habits, setHabits] = useState(() => loadJson(STORAGE_KEYS.HABITS, INITIAL_HABITS));
         const [deletedIds, setDeletedIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_IDS, []));
-        const [deletedHabitIds, setDeletedHabitIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_HABIT_IDS, []));
-        const [syncCode, setSyncCode] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
-        const [syncInput, setSyncInput] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
-        const [cloudStatus, setCloudStatus] = useState(hasFirebase ? "idle" : "disabled");
-        const [lastPushAt, setLastPushAt] = useState("");
-        const [lastPollAt, setLastPollAt] = useState("");
+        const [deletedHabitIds, setDeletedHabitIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_HABITS, []));
 
         const [dailyMemos, setDailyMemos] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMOS, {}));
         const [dailyMemoMeta, setDailyMemoMeta] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMO_META, {}));
         const latestDailyMemosRef = useRef(dailyMemos);
         const latestDailyMemoMetaRef = useRef(dailyMemoMeta);
 
-        // Step E: クイック追記・カレンダー・日記モーダル State
+        const [categoryFilter, setCategoryFilter] = useState("all");
+        const [statusFilter, setStatusFilter] = useState("all");
+        const [activeTab, setActiveTab] = useState("today");
+        const [expandedTaskIds, setExpandedTaskIds] = useState({});
+        const [showCompletedSection, setShowCompletedSection] = useState(true);
+        const [isHabitManageOpen, setIsHabitManageOpen] = useState(false);
+        const [newHabitTitle, setNewHabitTitle] = useState("");
+        const [newHabitCategory, setNewHabitCategory] = useState("private");
+
+        const [calendarMonth, setCalendarMonth] = useState(() => {
+          const now = new Date();
+          return new Date(now.getFullYear(), now.getMonth(), 1);
+        });
+
+        const [isModalOpen, setIsModalOpen] = useState(false);
+        const [editingTask, setEditingTask] = useState(null);
+        const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+        const [previewAttachment, setPreviewAttachment] = useState(null);
+        const [toast, setToast] = useState(null);
+        const [pendingCalendarTask, setPendingCalendarTask] = useState(null);
+        const [conflictPrompt, setConflictPrompt] = useState(null);
+
+        // 日次メモ・日記モーダル用 state
         const [quickMemoText, setQuickMemoText] = useState("");
-        const [viewMonth, setViewMonth] = useState(() => ({
-          year: nowDate.getFullYear(),
-          month: nowDate.getMonth()
-        }));
         const [diaryModalDate, setDiaryModalDate] = useState(null);
         const [diaryDraft, setDiaryDraft] = useState("");
         const [savingDiary, setSavingDiary] = useState(false);
 
+        const subtaskSyncTimersRef = useRef({});
+
+        const [syncCode, setSyncCode] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
+        const [inputSyncCode, setInputSyncCode] = useState("");
+        const [transferText, setTransferText] = useState("");
+        const [cloudStatus, setCloudStatus] = useState("local");
+
+        const todayStr = formatDate(new Date());
+
+        const [formTitle, setFormTitle] = useState("");
+        const [formCategory, setFormCategory] = useState("work");
+        const [formStatus, setFormStatus] = useState("todo");
+        const [formProgress, setFormProgress] = useState(0);
+        const [formDate, setFormDate] = useState(todayStr);
+        const [formDueTime, setFormDueTime] = useState("17:00");
+        const [formSyncToCalendar, setFormSyncToCalendar] = useState(true);
+        const [formSubtasks, setFormSubtasks] = useState([]);
+        const [newSubtaskText, setNewSubtaskText] = useState("");
+        const [newSubtaskDueDate, setNewSubtaskDueDate] = useState(todayStr);
+        const [newSubtaskStartTime, setNewSubtaskStartTime] = useState("");
+        const [newSubtaskEndTime, setNewSubtaskEndTime] = useState("");
+        const [newSubtaskAssigneeNote, setNewSubtaskAssigneeNote] = useState("");
+        const [newSubtaskPrepItems, setNewSubtaskPrepItems] = useState("");
+        const [formMemo, setFormMemo] = useState("");
+        const [formAttachments, setFormAttachments] = useState([]);
+
+        const showToast = (msg) => {
+          setToast(msg);
+          setTimeout(() => setToast(null), 3200);
+        };
+
         useEffect(() => { latestDailyMemosRef.current = dailyMemos; }, [dailyMemos]);
         useEffect(() => { latestDailyMemoMetaRef.current = dailyMemoMeta; }, [dailyMemoMeta]);
+
+        useEffect(() => {
+          try { localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks)); } catch (e) { console.error(e); }
+        }, [tasks]);
+
+        useEffect(() => {
+          try { localStorage.setItem(STORAGE_KEYS.HABITS, JSON.stringify(habits)); } catch (e) { console.error(e); }
+        }, [habits]);
+
+        useEffect(() => {
+          try {
+            localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
+            localStorage.setItem(STORAGE_KEYS.DELETED_HABITS, JSON.stringify(deletedHabitIds));
+          } catch (e) { console.error(e); }
+        }, [deletedIds, deletedHabitIds]);
 
         useEffect(() => {
           try { localStorage.setItem(STORAGE_KEYS.DAILY_MEMOS, JSON.stringify(dailyMemos)); } catch (e) { console.error(e); }
@@ -182,16 +635,7 @@
           try { localStorage.setItem(STORAGE_KEYS.DAILY_MEMO_META, JSON.stringify(dailyMemoMeta)); } catch (e) { console.error(e); }
         }, [dailyMemoMeta]);
 
-        useEffect(() => {
-          try {
-            localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
-            localStorage.setItem(STORAGE_KEYS.HABITS, JSON.stringify(habits));
-            localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
-            localStorage.setItem(STORAGE_KEYS.DELETED_HABIT_IDS, JSON.stringify(deletedHabitIds));
-          } catch (e) {
-            console.error(e);
-          }
-        }, [tasks, habits, deletedIds, deletedHabitIds]);
+        const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.startsWith("http"));
 
         const deleteDailyMemoFromCloud = async (dateKey, codeOverride) => {
           const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
@@ -218,7 +662,7 @@
           nextDailyMemoMeta
         ) => {
           const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
-          if (!hasFirebase || !targetCode) return false;
+          if (!hasFirebase || !targetCode) return;
 
           const payloadDailyMemos =
             nextDailyMemos !== undefined ? nextDailyMemos : latestDailyMemosRef.current;
@@ -229,7 +673,7 @@
             targetCode
           )}.json`;
           try {
-            const res = await fetch(dbUrl, {
+            await fetch(dbUrl, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -242,39 +686,57 @@
                 updatedAt: Date.now()
               })
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             setCloudStatus("connected");
-            setLastPushAt(new Date().toLocaleTimeString("ja-JP"));
-            return true;
           } catch {
             setCloudStatus("error");
-            return false;
           }
         };
 
-        // Step C: 定期ポーリング
         useEffect(() => {
-          if (!hasFirebase || !syncCode) return;
-          let cancelled = false;
+          if (!hasFirebase || !syncCode) {
+            setCloudStatus("local");
+            return;
+          }
+
+          let isMounted = true;
           const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, "")}/rooms/${encodeURIComponent(
             syncCode
           )}.json`;
 
-          const poll = async () => {
+          const syncWithCloud = async () => {
             try {
               const res = await fetch(dbUrl);
-              if (!res.ok || cancelled) return;
+              if (!res.ok) throw new Error("Fetch failed");
               const data = await res.json();
-              if (!data || cancelled) return;
+              if (!isMounted) return;
+              setCloudStatus("connected");
 
-              if (Array.isArray(data.tasks)) setTasks(data.tasks);
-              if (Array.isArray(data.habits)) setHabits(data.habits);
-              if (Array.isArray(data.deletedIds)) setDeletedIds(data.deletedIds);
-              if (Array.isArray(data.deletedHabitIds)) setDeletedHabitIds(data.deletedHabitIds);
+              const cloudTasks = data && Array.isArray(data.tasks) ? data.tasks : [];
+              const cloudHabits = data && Array.isArray(data.habits) ? data.habits : null;
+              const cloudDeleted = data && Array.isArray(data.deletedIds) ? data.deletedIds : [];
+              const cloudDeletedHabits = data && Array.isArray(data.deletedHabitIds) ? data.deletedHabitIds : [];
+
+              const allDeleted = Array.from(new Set([...deletedIds, ...cloudDeleted]));
+              const allDeletedHabits = Array.from(new Set([...deletedHabitIds, ...cloudDeletedHabits]));
+
+              setDeletedIds(allDeleted);
+              setDeletedHabitIds(allDeletedHabits);
+
+              setTasks((prev) => {
+                const merged = mergeTaskLists(prev, cloudTasks, allDeleted);
+                return JSON.stringify(prev) !== JSON.stringify(merged) ? merged : prev;
+              });
+
+              if (cloudHabits) {
+                setHabits((prev) => {
+                  const mergedH = mergeHabitLists(prev, cloudHabits, allDeletedHabits);
+                  return JSON.stringify(prev) !== JSON.stringify(mergedH) ? mergedH : prev;
+                });
+              }
 
               const hasCloudMemoPayload = Boolean(
-                (data.dailyMemos && typeof data.dailyMemos === "object") ||
-                  (data.dailyMemoMeta && typeof data.dailyMemoMeta === "object")
+                (data && data.dailyMemos && typeof data.dailyMemos === "object") ||
+                  (data && data.dailyMemoMeta && typeof data.dailyMemoMeta === "object")
               );
               if (hasCloudMemoPayload) {
                 const cloudMemos =
@@ -283,14 +745,12 @@
                   data.dailyMemoMeta && typeof data.dailyMemoMeta === "object"
                     ? data.dailyMemoMeta
                     : {};
-
                 const { mergedMemos, mergedMeta } = mergeDailyMemos(
                   latestDailyMemosRef.current,
                   cloudMemos,
                   latestDailyMemoMetaRef.current,
                   cloudMemoMeta
                 );
-
                 if (JSON.stringify(latestDailyMemosRef.current) !== JSON.stringify(mergedMemos)) {
                   latestDailyMemosRef.current = mergedMemos;
                   setDailyMemos(mergedMemos);
@@ -300,58 +760,61 @@
                   setDailyMemoMeta(mergedMeta);
                 }
               }
-              setCloudStatus("connected");
-              setLastPollAt(new Date().toLocaleTimeString("ja-JP"));
             } catch {
-              if (!cancelled) setCloudStatus("error");
+              if (isMounted) setCloudStatus("error");
             }
           };
 
-          poll();
-          const timerId = window.setInterval(poll, 4000);
+          syncWithCloud();
+          const timer = setInterval(syncWithCloud, 4000);
           return () => {
-            cancelled = true;
-            window.clearInterval(timerId);
+            isMounted = false;
+            clearInterval(timer);
           };
         }, [hasFirebase, syncCode]);
 
-        // Step D-1: 今日のメモへ 1行空け（\n\n）で追記
+        const updateTasks = (updater, nextDeletedOverride) => {
+          const targetDeleted = nextDeletedOverride !== undefined ? nextDeletedOverride : deletedIds;
+          setTasks((prev) => {
+            const next = typeof updater === "function" ? updater(prev) : updater;
+            pushToCloud(next, habits, targetDeleted, deletedHabitIds);
+            return next;
+          });
+        };
+
+        const updateHabits = (updater, nextDeletedHabitOverride) => {
+          const targetDeletedH = nextDeletedHabitOverride !== undefined ? nextDeletedHabitOverride : deletedHabitIds;
+          setHabits((prev) => {
+            const next = typeof updater === "function" ? updater(prev) : updater;
+            pushToCloud(tasks, next, deletedIds, targetDeletedH);
+            return next;
+          });
+        };
+
         const handleAppendTodayMemo = async (e) => {
           if (e && e.preventDefault) e.preventDefault();
           const trimmed = quickMemoText.trim();
           if (!trimmed) return;
-
           const now = Date.now();
           const currentMemos = { ...(latestDailyMemosRef.current || {}) };
           const existing = (currentMemos[todayStr] || "").trim();
           const nextValue = existing ? `${existing}\n\n${trimmed}` : trimmed;
-
           const nextMemos = { ...currentMemos, [todayStr]: nextValue };
           const nextMeta = {
             ...(latestDailyMemoMetaRef.current || {}),
             [todayStr]: { updatedAt: now, deleted: false }
           };
-
           latestDailyMemosRef.current = nextMemos;
           latestDailyMemoMetaRef.current = nextMeta;
           setDailyMemos(nextMemos);
           setDailyMemoMeta(nextMeta);
           setQuickMemoText("");
-
           if (syncCode && hasFirebase) {
-            await pushToCloud(
-              tasks,
-              habits,
-              deletedIds,
-              deletedHabitIds,
-              syncCode,
-              nextMemos,
-              nextMeta
-            );
+            await pushToCloud(tasks, habits, deletedIds, deletedHabitIds, syncCode, nextMemos, nextMeta);
           }
+          showToast("今日のメモに追記しました");
         };
 
-        // Step D-2: 日付指定の上書き保存／空保存による墓石削除
         const handleSaveDiaryForDate = async (dateKey, rawText) => {
           if (!dateKey) return;
           setSavingDiary(true);
@@ -360,48 +823,29 @@
             const trimmed = (rawText || "").trim();
             const nextMemos = { ...(latestDailyMemosRef.current || {}) };
             const nextMeta = { ...(latestDailyMemoMetaRef.current || {}) };
-
             if (!trimmed) {
               delete nextMemos[dateKey];
               nextMeta[dateKey] = { updatedAt: now, deleted: true };
-
               latestDailyMemosRef.current = nextMemos;
               latestDailyMemoMetaRef.current = nextMeta;
               setDailyMemos(nextMemos);
               setDailyMemoMeta(nextMeta);
-
               if (syncCode && hasFirebase) {
                 await deleteDailyMemoFromCloud(dateKey, syncCode);
-                await pushToCloud(
-                  tasks,
-                  habits,
-                  deletedIds,
-                  deletedHabitIds,
-                  syncCode,
-                  nextMemos,
-                  nextMeta
-                );
+                await pushToCloud(tasks, habits, deletedIds, deletedHabitIds, syncCode, nextMemos, nextMeta);
               }
+              showToast(`${dateKey} の日記を削除しました`);
             } else {
               nextMemos[dateKey] = rawText;
               nextMeta[dateKey] = { updatedAt: now, deleted: false };
-
               latestDailyMemosRef.current = nextMemos;
               latestDailyMemoMetaRef.current = nextMeta;
               setDailyMemos(nextMemos);
               setDailyMemoMeta(nextMeta);
-
               if (syncCode && hasFirebase) {
-                await pushToCloud(
-                  tasks,
-                  habits,
-                  deletedIds,
-                  deletedHabitIds,
-                  syncCode,
-                  nextMemos,
-                  nextMeta
-                );
+                await pushToCloud(tasks, habits, deletedIds, deletedHabitIds, syncCode, nextMemos, nextMeta);
               }
+              showToast(`${dateKey} の日記を保存しました`);
             }
             setDiaryModalDate(null);
           } finally {
@@ -414,263 +858,1303 @@
           setDiaryDraft((latestDailyMemosRef.current && latestDailyMemosRef.current[dateKey]) || "");
         };
 
-        const handleSaveSyncCode = async (e) => {
+        const filteredHabits = useMemo(
+          () => habits.filter((item) => categoryFilter === "all" || item.category === categoryFilter),
+          [habits, categoryFilter]
+        );
+
+        const habitProgressInfo = useMemo(() => {
+          const total = filteredHabits.length;
+          const done = filteredHabits.filter((item) => (item.completedDates || []).includes(todayStr)).length;
+          const percent = total === 0 ? 0 : Math.round((done / total) * 100);
+          return { total, done, percent };
+        }, [filteredHabits, todayStr]);
+
+        const toggleHabitToday = (habitId) => {
+          updateHabits((prev) =>
+            prev.map((item) => {
+              if (item.id !== habitId) return item;
+              const currentDates = Array.isArray(item.completedDates) ? item.completedDates : [];
+              const exists = currentDates.includes(todayStr);
+              const nextDates = exists ? currentDates.filter((d) => d !== todayStr) : [...currentDates, todayStr];
+              return { ...item, completedDates: nextDates, updatedAt: Date.now() };
+            })
+          );
+        };
+
+        const addHabitItem = (e) => {
           e.preventDefault();
-          const code = syncInput.trim();
-          setSyncCode(code);
-          localStorage.setItem(STORAGE_KEYS.SYNC_CODE, code);
-          if (code && hasFirebase) {
-            await pushToCloud(
-              tasks,
-              habits,
-              deletedIds,
-              deletedHabitIds,
-              code,
-              latestDailyMemosRef.current,
-              latestDailyMemoMetaRef.current
+          const trimmed = newHabitTitle.trim();
+          if (!trimmed) return;
+          const item = {
+            id: "habit-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5),
+            title: trimmed,
+            category: categoryFilter === "private" || categoryFilter === "work" ? categoryFilter : newHabitCategory,
+            completedDates: [],
+            updatedAt: Date.now()
+          };
+          setNewHabitTitle("");
+          updateHabits((prev) => [...prev, item]);
+          showToast("毎日の日課を追加しました");
+        };
+
+        const deleteHabitItem = (habitId) => {
+          const nextDeletedH = Array.from(new Set([...deletedHabitIds, habitId]));
+          setDeletedHabitIds(nextDeletedH);
+          updateHabits((prev) => prev.filter((item) => item.id !== habitId), nextDeletedH);
+          showToast("日課を削除しました");
+        };
+
+        const stats = useMemo(() => {
+          const calc = (list) => {
+            const total = list.length;
+            const done = list.filter((t) => t.status === "done").length;
+            const avg = total === 0 ? 0 : Math.round(list.reduce((acc, t) => acc + (Number(t.progress) || 0), 0) / total);
+            return { total, done, avg };
+          };
+          return {
+            all: calc(tasks),
+            work: calc(tasks.filter((t) => t.category === "work")),
+            private: calc(tasks.filter((t) => t.category === "private"))
+          };
+        }, [tasks]);
+
+        const todaySubtasks = useMemo(() => {
+          const items = [];
+          tasks.forEach((task) => {
+            if (categoryFilter !== "all" && task.category !== categoryFilter) return;
+            (task.subtasks || []).forEach((sub) => {
+              if ((sub.text || "").trim() === "" || sub.dueDate !== todayStr) return;
+              if (statusFilter === "done" && !sub.done) return;
+              if ((statusFilter === "todo" || statusFilter === "in_progress") && sub.done) return;
+              items.push({ taskId: task.id, taskTitle: task.title, category: task.category, taskObj: task, subtask: sub });
+            });
+          });
+          return items.sort((a, b) => (a.subtask.startTime || "99:99").localeCompare(b.subtask.startTime || "99:99"));
+        }, [tasks, categoryFilter, statusFilter, todayStr]);
+
+        const todaySubtaskCounts = useMemo(() => {
+          let total = 0;
+          let done = 0;
+          tasks.forEach((task) => {
+            if (categoryFilter !== "all" && task.category !== categoryFilter) return;
+            (task.subtasks || []).forEach((sub) => {
+              if ((sub.text || "").trim() !== "" && sub.dueDate === todayStr) {
+                total += 1;
+                if (sub.done) done += 1;
+              }
+            });
+          });
+          return { total, done };
+        }, [tasks, categoryFilter, todayStr]);
+
+        const filteredTasks = useMemo(() => {
+          return tasks
+            .filter((t) => categoryFilter === "all" || t.category === categoryFilter)
+            .filter((t) => statusFilter === "all" || t.status === statusFilter)
+            .sort((a, b) =>
+              (a.date + (a.dueTime || a.endTime || a.startTime || "")).localeCompare(
+                b.date + (b.dueTime || b.endTime || b.startTime || "")
+              )
             );
+        }, [tasks, categoryFilter, statusFilter]);
+
+        const groupedTasks = useMemo(() => {
+          const urgent = [];
+          const upcoming = [];
+          const completed = [];
+          filteredTasks.forEach((t) => {
+            if (t.status === "done") completed.push(t);
+            else if (t.date && t.date <= todayStr) urgent.push(t);
+            else upcoming.push(t);
+          });
+          return { urgent, upcoming, completed };
+        }, [filteredTasks, todayStr]);
+
+        const toggleExpandCard = (taskId) => {
+          setExpandedTaskIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+        };
+
+        const expandAllCards = (expand) => {
+          if (!expand) {
+            setExpandedTaskIds({});
+            return;
+          }
+          const next = {};
+          filteredTasks.forEach((t) => { next[t.id] = true; });
+          setExpandedTaskIds(next);
+        };
+
+        const calendarEventsByDate = useMemo(() => {
+          const map = {};
+          filteredTasks.forEach((task) => {
+            if (task.date) {
+              if (!map[task.date]) map[task.date] = [];
+              map[task.date].push({
+                key: `task-${task.id}`,
+                type: "task",
+                task,
+                title: task.title,
+                category: task.category,
+                done: task.status === "done"
+              });
+            }
+            (task.subtasks || []).forEach((sub) => {
+              if (sub.dueDate && (sub.text || "").trim() !== "") {
+                if (!map[sub.dueDate]) map[sub.dueDate] = [];
+                const timeRange = formatSubtaskTimeRange(sub);
+                map[sub.dueDate].push({
+                  key: `sub-${task.id}-${sub.id}`,
+                  type: "subtask",
+                  task,
+                  subtask: sub,
+                  title: timeRange ? `${timeRange} ${sub.text}` : sub.text,
+                  parentTitle: task.title,
+                  assigneeNote: sub.assigneeNote,
+                  prepItems: sub.prepItems,
+                  category: task.category,
+                  done: Boolean(sub.done)
+                });
+              }
+            });
+          });
+          return map;
+        }, [filteredTasks]);
+
+        const calendarDays = useMemo(() => {
+          const year = calendarMonth.getFullYear();
+          const month = calendarMonth.getMonth();
+          const firstDay = new Date(year, month, 1).getDay();
+          const lastDate = new Date(year, month + 1, 0).getDate();
+          const cells = [];
+          for (let i = 0; i < firstDay; i += 1) cells.push(null);
+          for (let d = 1; d <= lastDate; d += 1) cells.push(formatDate(new Date(year, month, d)));
+          return cells;
+        }, [calendarMonth]);
+
+        const handleFileUpload = (e) => {
+          const files = Array.from(e.target.files || []);
+          files.forEach((file) => {
+            if (file.size > MAX_FILE_BYTES) {
+              showToast(`「${file.name}」は1.5MBを超えているためスキップしました`);
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+              const newAtt = {
+                id: "att-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                name: file.name,
+                type: file.type || "application/octet-stream",
+                size: file.size,
+                dataUrl: reader.result
+              };
+              setFormAttachments((prev) => [...prev, newAtt]);
+              showToast(`「${file.name}」を添付しました`);
+            };
+            reader.readAsDataURL(file);
+          });
+          e.target.value = "";
+        };
+
+        const removeFormAttachment = (attId) => {
+          setFormAttachments((prev) => prev.filter((a) => a.id !== attId));
+        };
+
+        const syncFormSubtasks = (nextSubtasks) => {
+          setFormSubtasks(nextSubtasks);
+          if (nextSubtasks.length > 0) {
+            const calc = calcProgressFromSubtasks(nextSubtasks, formProgress, formStatus);
+            setFormProgress(calc.progress);
+            setFormStatus(calc.status);
           }
         };
 
-        const memoCount = useMemo(
-          () => Object.keys(dailyMemos || {}).filter((k) => (dailyMemos[k] || "").trim()).length,
-          [dailyMemos]
-        );
-
-        const monthCells = useMemo(
-          () => buildMonthCells(viewMonth.year, viewMonth.month),
-          [viewMonth.year, viewMonth.month]
-        );
-
-        const shiftMonth = (delta) => {
-          setViewMonth((prev) => {
-            const d = new Date(prev.year, prev.month + delta, 1);
-            return { year: d.getFullYear(), month: d.getMonth() };
-          });
+        const addFormSubtask = () => {
+          const text = newSubtaskText.trim();
+          if (!text) return;
+          const next = [
+            ...formSubtasks,
+            {
+              id: "sub-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+              text,
+              done: false,
+              dueDate: newSubtaskDueDate || formDate,
+              startTime: newSubtaskStartTime || "",
+              endTime: newSubtaskEndTime || "",
+              assigneeNote: newSubtaskAssigneeNote.trim(),
+              prepItems: newSubtaskPrepItems.trim()
+            }
+          ];
+          setNewSubtaskText("");
+          setNewSubtaskStartTime("");
+          setNewSubtaskEndTime("");
+          setNewSubtaskAssigneeNote("");
+          setNewSubtaskPrepItems("");
+          syncFormSubtasks(next);
         };
 
-        return h(
-          "div",
-          { className: "max-w-4xl mx-auto p-4 sm:p-6 space-y-4" },
-          // ヘッダー＆タブ
-          h(
-            "header",
-            { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
+        const toggleFormSubtask = (id) => syncFormSubtasks(formSubtasks.map((s) => (s.id === id ? { ...s, done: !s.done } : s)));
+        const updateFormSubtaskField = (id, field, value) => {
+          const next = formSubtasks.map((s) => (s.id === id ? { ...s, [field]: value } : s));
+          setFormSubtasks(next);
+          if (field === "text") {
+            const calc = calcProgressFromSubtasks(next, formProgress, formStatus);
+            if (next.filter((s) => s.text.trim() !== "").length > 0) {
+              setFormProgress(calc.progress);
+              setFormStatus(calc.status);
+            }
+          }
+        };
+        const moveFormSubtask = (index, direction) => {
+          const targetIndex = index + direction;
+          if (targetIndex < 0 || targetIndex >= formSubtasks.length) return;
+          const next = [...formSubtasks];
+          const [moved] = next.splice(index, 1);
+          next.splice(targetIndex, 0, moved);
+          syncFormSubtasks(next);
+        };
+        const removeFormSubtask = (id) => syncFormSubtasks(formSubtasks.filter((s) => s.id !== id));
+
+        const openCreateModal = (presetDate = null) => {
+          const baseDate = presetDate || todayStr;
+          setEditingTask(null);
+          setFormTitle("");
+          setFormCategory(categoryFilter === "private" ? "private" : "work");
+          setFormStatus("todo");
+          setFormProgress(0);
+          setFormDate(baseDate);
+          setFormDueTime("17:00");
+          setFormSyncToCalendar(true);
+          setFormSubtasks([]);
+          setNewSubtaskText("");
+          setNewSubtaskDueDate(activeTab === "today" ? todayStr : baseDate);
+          setNewSubtaskStartTime("");
+          setNewSubtaskEndTime("");
+          setNewSubtaskAssigneeNote("");
+          setNewSubtaskPrepItems("");
+          setFormMemo("");
+          setFormAttachments([]);
+          setIsModalOpen(true);
+        };
+
+        const openEditModal = (task) => {
+          const baseDate = task.date || todayStr;
+          setEditingTask(task);
+          setFormTitle(task.title);
+          setFormCategory(task.category);
+          setFormStatus(task.status);
+          setFormProgress(task.progress);
+          setFormDate(baseDate);
+          setFormDueTime(task.dueTime || task.endTime || task.startTime || "");
+          setFormSyncToCalendar(isCalendarSyncEnabled(task));
+          setFormSubtasks(
+            Array.isArray(task.subtasks)
+              ? task.subtasks.map((s) => ({ dueDate: "", startTime: "", endTime: "", assigneeNote: "", prepItems: "", ...s }))
+              : []
+          );
+          setNewSubtaskText("");
+          setNewSubtaskDueDate(baseDate);
+          setNewSubtaskStartTime("");
+          setNewSubtaskEndTime("");
+          setNewSubtaskAssigneeNote("");
+          setNewSubtaskPrepItems("");
+          setFormMemo(task.memo || "");
+          setFormAttachments(Array.isArray(task.attachments) ? task.attachments.map((a) => ({ ...a })) : []);
+          setIsModalOpen(true);
+        };
+
+        const commitSaveTask = (payload, { overwriteConflicts = false, conflictIds = [], isEditing = false } = {}) => {
+          const nextDeleted = overwriteConflicts ? Array.from(new Set([...deletedIds, ...conflictIds])) : deletedIds;
+          if (overwriteConflicts && conflictIds.length > 0) setDeletedIds(nextDeleted);
+          const conflictSet = new Set(conflictIds);
+
+          updateTasks((prev) => {
+            const filtered = overwriteConflicts ? prev.filter((t) => !conflictSet.has(t.id)) : prev;
+            if (isEditing) return filtered.map((t) => (t.id === payload.id ? payload : t));
+            return [payload, ...filtered];
+          }, nextDeleted);
+
+          setIsModalOpen(false);
+          setConflictPrompt(null);
+
+          if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith("http")) {
+            syncTaskToGoogleCalendarAPI(payload, {
+              action: "upsert",
+              overwriteConflicts,
+              conflictTaskIds: conflictIds
+            }).then((result) => {
+              if (result && result.ok) {
+                showToast(
+                  result.overwrittenCount > 0
+                    ? `Googleカレンダーの被る予定${result.overwrittenCount}件を自動上書きしました`
+                    : "Googleカレンダーに自動保存しました"
+                );
+              } else {
+                showToast("アプリに保存しました（Apps Scriptの応答を確認してください）");
+              }
+            });
+          } else if (payload.syncToCalendar) {
+            const popup = window.open(buildGoogleCalendarUrl(payload), "_blank", "noopener,noreferrer");
+            if (!popup) setPendingCalendarTask(payload);
+            showToast("保存しました（カレンダー画面を確認してください）");
+          } else {
+            showToast("保存しました（カレンダー保存なし）");
+          }
+        };
+
+        const handleSaveTask = (e) => {
+          e.preventDefault();
+          if (!formTitle.trim()) {
+            showToast("タイトルを入力してください");
+            return;
+          }
+          const cleanedSubtasks = formSubtasks.filter((s) => (s.text || "").trim() !== "");
+          const hasSubtasks = cleanedSubtasks.length > 0;
+          const calc = calcProgressFromSubtasks(cleanedSubtasks, formProgress, formStatus);
+          const finalProgress = hasSubtasks
+            ? calc.progress
+            : formStatus === "done"
+            ? 100
+            : formStatus === "todo" && formProgress === 100
+            ? 0
+            : Number(formProgress);
+          const finalStatus = hasSubtasks
+            ? calc.status
+            : finalProgress === 100
+            ? "done"
+            : finalProgress > 0 && formStatus === "todo"
+            ? "in_progress"
+            : formStatus;
+          const taskId = editingTask ? editingTask.id : "task-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5);
+          const payload = {
+            id: taskId,
+            calendarUid: editingTask?.calendarUid || `${taskId}@progress-tracker.local`,
+            calendarSeq: (editingTask?.calendarSeq || 0) + 1,
+            title: formTitle.trim(),
+            category: formCategory,
+            status: finalStatus,
+            progress: finalProgress,
+            date: formDate,
+            dueTime: formDueTime,
+            syncToCalendar: Boolean(formSyncToCalendar),
+            subtasks: cleanedSubtasks,
+            memo: formMemo,
+            attachments: formAttachments,
+            updatedAt: Date.now()
+          };
+          const conflicts = findConflictingCalendarTasks(payload, tasks);
+          if (conflicts.length > 0) {
+            setConflictPrompt({ payload, conflicts, isEditing: Boolean(editingTask) });
+            return;
+          }
+          commitSaveTask(payload, { isEditing: Boolean(editingTask) });
+        };
+
+        const handleDeleteTask = (id) => {
+          const targetTask = tasks.find((t) => t.id === id);
+          const nextDeleted = Array.from(new Set([...deletedIds, id]));
+          setDeletedIds(nextDeleted);
+          updateTasks((prev) => prev.filter((t) => t.id !== id), nextDeleted);
+          setIsModalOpen(false);
+          if (targetTask && APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith("http")) {
+            syncTaskToGoogleCalendarAPI(targetTask, { action: "delete" });
+          }
+          showToast("削除しました");
+        };
+
+        const toggleCardSyncToCalendar = (task) => {
+          const nextSync = !isCalendarSyncEnabled(task);
+          const updatedTask = { ...task, syncToCalendar: nextSync, calendarSeq: (task.calendarSeq || 0) + 1, updatedAt: Date.now() };
+          updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+          if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith("http")) {
+            syncTaskToGoogleCalendarAPI(updatedTask, { action: nextSync ? "upsert" : "delete" });
+          }
+          showToast(nextSync ? "カレンダーに保存する設定にしました" : "カレンダーに保存しない設定にしました");
+        };
+
+        const toggleCardSubtask = (task, subtaskId) => {
+          const nextSubtasks = (task.subtasks || []).map((s) => (s.id === subtaskId ? { ...s, done: !s.done } : s));
+          const calc = calcProgressFromSubtasks(nextSubtasks, task.progress, task.status);
+          const updatedTask = { ...task, subtasks: nextSubtasks, progress: calc.progress, status: calc.status, calendarSeq: (task.calendarSeq || 0) + 1, updatedAt: Date.now() };
+          updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+          if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith("http") && isCalendarSyncEnabled(updatedTask)) {
+            if (subtaskSyncTimersRef.current[task.id]) clearTimeout(subtaskSyncTimersRef.current[task.id]);
+            subtaskSyncTimersRef.current[task.id] = setTimeout(() => {
+              syncTaskToGoogleCalendarAPI(updatedTask, { action: "upsert" }).then((result) => {
+                if (result && result.ok) showToast("サブタスクの完了状態をGoogleカレンダーに反映しました");
+              });
+            }, 350);
+          }
+        };
+
+        const changeStatusQuick = (task, nextStatus) => {
+          const nextProgress = nextStatus === "done" ? 100 : nextStatus === "todo" ? 0 : task.progress === 0 || task.progress === 100 ? 50 : task.progress;
+          const updatedTask = { ...task, status: nextStatus, progress: nextProgress, calendarSeq: (task.calendarSeq || 0) + 1, updatedAt: Date.now() };
+          updateTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+          if (APPS_SCRIPT_CALENDAR_URL && APPS_SCRIPT_CALENDAR_URL.startsWith("http") && isCalendarSyncEnabled(updatedTask)) {
+            syncTaskToGoogleCalendarAPI(updatedTask, { action: "upsert" });
+          }
+        };
+
+        const generateNewSyncCode = () => {
+          const code = String(Math.floor(100000 + Math.random() * 900000));
+          setSyncCode(code);
+          setInputSyncCode(code);
+          localStorage.setItem(STORAGE_KEYS.SYNC_CODE, code);
+          pushToCloud(tasks, habits, deletedIds, deletedHabitIds, code, latestDailyMemosRef.current, latestDailyMemoMetaRef.current);
+          showToast(`同期コード「${code}」を発行しました`);
+        };
+
+        const applySyncCode = () => {
+          const trimmed = inputSyncCode.trim();
+          if (!trimmed) return;
+          setSyncCode(trimmed);
+          localStorage.setItem(STORAGE_KEYS.SYNC_CODE, trimmed);
+          showToast(`同期コード「${trimmed}」を設定しました`);
+        };
+
+        const copyTransferData = () => {
+          const payload = { tasks, habits, dailyMemos, dailyMemoMeta };
+          const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+          navigator.clipboard?.writeText(encoded);
+          setTransferText(encoded);
+          showToast("引き継ぎ用データをコピーしました");
+        };
+
+        const importTransferData = () => {
+          try {
+            const decoded = JSON.parse(decodeURIComponent(escape(atob(transferText.trim()))));
+            if (Array.isArray(decoded)) {
+              updateTasks(decoded);
+              showToast(`${decoded.length}件のタスクを復元しました`);
+              setIsSyncModalOpen(false);
+            } else if (decoded && Array.isArray(decoded.tasks)) {
+              updateTasks(decoded.tasks);
+              if (Array.isArray(decoded.habits)) updateHabits(decoded.habits);
+              if (decoded.dailyMemos && typeof decoded.dailyMemos === "object") {
+                latestDailyMemosRef.current = decoded.dailyMemos;
+                setDailyMemos(decoded.dailyMemos);
+              }
+              if (decoded.dailyMemoMeta && typeof decoded.dailyMemoMeta === "object") {
+                latestDailyMemoMetaRef.current = decoded.dailyMemoMeta;
+                setDailyMemoMeta(decoded.dailyMemoMeta);
+              }
+              showToast(`${decoded.tasks.length}件のタスクとデータを復元しました`);
+              setIsSyncModalOpen(false);
+            } else {
+              showToast("データ形式が正しくありません");
+            }
+          } catch {
+            showToast("データの読み込みに失敗しました");
+          }
+        };
+
+        const renderDailyMemoCard = () => {
+          const todayMemoText = (dailyMemos && dailyMemos[todayStr]) || "";
+          return h(
+            "div",
+            { className: "bg-white rounded-2xl border border-indigo-200/90 p-3.5 sm:p-4 shadow-2xs space-y-2.5" },
             h(
               "div",
-              { className: "flex flex-wrap items-center justify-between gap-2" },
+              { className: "flex items-center justify-between gap-2" },
               h(
                 "div",
                 null,
-                h("h1", { className: "text-lg font-extrabold" }, "進捗管理アプリ（Step D + E）"),
-                h(
-                  "p",
-                  { className: "text-xs text-slate-500" },
-                  `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${
-                    lastPushAt ? ` / 送信: ${lastPushAt}` : ""
-                  }${lastPollAt ? ` / 取得: ${lastPollAt}` : ""}`
-                )
+                h("div", { className: "text-xs font-extrabold text-slate-900" }, `今日のメモ（${todayStr}）`),
+                h("div", { className: "text-[10px] text-slate-500" }, "1行空け（\\n\\n）で追記・クラウド同期")
               ),
               h(
-                "div",
-                { className: "flex gap-2" },
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => setActiveTab("home"),
-                    className: `px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
-                      activeTab === "home"
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-white text-slate-700 border-slate-300"
-                    }`
-                  },
-                  "今日の作業"
-                ),
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => setActiveTab("calendar"),
-                    className: `px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
-                      activeTab === "calendar"
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-white text-slate-700 border-slate-300"
-                    }`
-                  },
-                  "カレンダー・日記"
-                )
+                "button",
+                {
+                  type: "button",
+                  onClick: () => openDiaryModal(todayStr),
+                  className: "px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700"
+                },
+                "全文編集・削除"
               )
             ),
             h(
               "form",
-              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2" },
+              { onSubmit: handleAppendTodayMemo, className: "flex flex-col sm:flex-row gap-2" },
               h("input", {
-                value: syncInput,
-                onChange: (e) => setSyncInput(e.target.value),
-                placeholder: "同期コード",
-                className: "px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+                type: "text",
+                value: quickMemoText,
+                onChange: (e) => setQuickMemoText(e.target.value),
+                placeholder: "追記するメモを入力...",
+                className: "flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
               }),
               h(
                 "button",
-                { type: "submit", className: "px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold" },
-                "コード反映＆同期"
+                { type: "submit", className: "px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0" },
+                "追記して同期"
               )
-            )
-          ),
+            ),
+            todayMemoText &&
+              h(
+                "pre",
+                { className: "p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs whitespace-pre-wrap text-slate-700" },
+                todayMemoText
+              )
+          );
+        };
 
-          // タブ1: 今日の作業（クイック追記カード）
-          activeTab === "home" &&
+        const renderDailyHabitProgressCard = () =>
+          h(
+            "div",
+            { className: "bg-white rounded-2xl border border-teal-200/90 p-3.5 sm:p-4 shadow-2xs space-y-3" },
             h(
-              "section",
-              { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
+              "div",
+              { className: "flex items-center justify-between gap-2" },
               h(
                 "div",
-                { className: "flex items-center justify-between gap-2" },
-                h("h2", { className: "text-sm font-extrabold" }, `今日のメモ（${todayStr}）`),
+                { className: "flex items-center gap-2" },
+                h("div", { className: "w-7 h-7 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center shrink-0" }, h(Icon, { name: "repeat", className: "w-4 h-4" })),
+                h(
+                  "div",
+                  null,
+                  h("div", { className: "text-xs font-extrabold text-slate-900" }, "毎日の日課 進捗"),
+                  h("div", { className: "text-[10px] text-slate-500" }, `今日（${todayStr}）の達成度: ${habitProgressInfo.done}/${habitProgressInfo.total}件（カレンダー保存対象外）`)
+                )
+              ),
+              h(
+                "div",
+                { className: "flex items-center gap-2" },
+                h("span", { className: "text-base font-extrabold text-teal-700" }, `${habitProgressInfo.percent}%`),
                 h(
                   "button",
                   {
                     type: "button",
-                    onClick: () => openDiaryModal(todayStr),
-                    className: "px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                    onClick: () => setIsHabitManageOpen(true),
+                    className: "px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700"
                   },
-                  "全文編集・削除"
+                  "日課を編集"
                 )
-              ),
-              h(
-                "form",
-                { onSubmit: handleAppendTodayMemo, className: "flex flex-col sm:flex-row gap-2" },
-                h("input", {
-                  value: quickMemoText,
-                  onChange: (e) => setQuickMemoText(e.target.value),
-                  placeholder: "1行空け（\\n\\n）で追記するメモを入力...",
-                  className: "flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                }),
-                h(
-                  "button",
-                  { type: "submit", className: "px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" },
-                  "追記して同期"
-                )
-              ),
-              h(
-                "pre",
-                { className: "p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs whitespace-pre-wrap min-h-[72px]" },
-                (dailyMemos && dailyMemos[todayStr]) || "今日のメモはまだありません。"
               )
             ),
-
-          // タブ2: カレンダー＆メモバッジ
-          activeTab === "calendar" &&
             h(
-              "section",
-              { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
+              "div",
+              { className: "w-full h-2 bg-slate-100 rounded-full overflow-hidden" },
+              h("div", { className: "h-full bg-teal-500 rounded-full transition-all duration-300", style: { width: `${habitProgressInfo.percent}%` } })
+            ),
+            filteredHabits.length > 0
+              ? h(
+                  "div",
+                  { className: "grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5" },
+                  filteredHabits.map((habit) => {
+                    const isDoneToday = (habit.completedDates || []).includes(todayStr);
+                    return h(
+                      "label",
+                      {
+                        key: habit.id,
+                        className: `flex items-center gap-2 px-2.5 py-2 rounded-xl border text-xs cursor-pointer select-none transition ${
+                          isDoneToday ? "bg-teal-50/70 border-teal-200/80 text-slate-400" : "bg-slate-50/70 border-slate-200/80 hover:border-teal-300 text-slate-800"
+                        }`
+                      },
+                      h("input", { type: "checkbox", checked: isDoneToday, onChange: () => toggleHabitToday(habit.id), className: "w-4 h-4 rounded accent-teal-600 cursor-pointer shrink-0" }),
+                      h("span", { className: `truncate font-semibold ${isDoneToday ? "line-through" : ""}` }, habit.title),
+                      h(
+                        "span",
+                        { className: `ml-auto text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${habit.category === "work" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}` },
+                        habit.category === "work" ? "仕事" : "個人"
+                      )
+                    );
+                  })
+                )
+              : h("div", { className: "text-[11px] text-slate-400" }, "日課がまだ登録されていません。「日課を編集」から追加できます。")
+          );
+
+        const renderTaskCard = (task) => {
+          const isWork = task.category === "work";
+          const syncEnabled = isCalendarSyncEnabled(task);
+          const subtasks = task.subtasks || [];
+          const attachments = task.attachments || [];
+          const hasDetails = subtasks.length > 0 || Boolean(task.memo) || attachments.length > 0;
+          const isExpanded = Boolean(expandedTaskIds[task.id]);
+          const doneSubCount = subtasks.filter((s) => s.done).length;
+          const isOverdue = task.status !== "done" && task.date && task.date < todayStr;
+          const isToday = task.status !== "done" && task.date === todayStr;
+          const dueTimeStr = task.dueTime || task.endTime || "";
+
+          return h(
+            "div",
+            {
+              key: task.id,
+              className: `bg-white rounded-2xl border transition overflow-hidden ${
+                task.status === "done" ? "border-slate-200/80 bg-slate-50/60" : isOverdue ? "border-rose-300 shadow-xs" : "border-slate-200 hover:border-indigo-300 shadow-xs"
+              }`
+            },
+            h(
+              "div",
+              { className: "p-3.5 sm:p-4" },
               h(
                 "div",
-                { className: "flex items-center justify-between" },
-                h("h2", { className: "text-sm font-extrabold" }, `${viewMonth.year}年 ${viewMonth.month + 1}月`),
+                { className: "flex items-center justify-between gap-2 mb-1.5" },
                 h(
                   "div",
-                  { className: "flex gap-2" },
+                  { className: "flex items-center gap-1.5 flex-wrap" },
+                  h(
+                    "span",
+                    { className: `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${isWork ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}` },
+                    h(Icon, { name: isWork ? "briefcase" : "home", className: "w-3 h-3" }),
+                    isWork ? "仕事" : "個人"
+                  ),
+                  h(
+                    "span",
+                    { className: `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${isOverdue ? "bg-rose-50 text-rose-700" : isToday ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-600"}` },
+                    h(Icon, { name: "clock", className: "w-3 h-3" }),
+                    isOverdue ? `期限超過 (${task.date}${dueTimeStr ? ` ${dueTimeStr}` : ""})` : isToday ? `今日${dueTimeStr ? ` ${dueTimeStr}まで` : ""}` : `${task.date}${dueTimeStr ? ` ${dueTimeStr}` : ""}`
+                  ),
+                  !syncEnabled &&
+                    h(
+                      "span",
+                      { className: "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold" },
+                      h(Icon, { name: "calendarOff", className: "w-3 h-3" }),
+                      "カレンダー除外"
+                    )
+                ),
+                h(
+                  "div",
+                  { className: "flex items-center gap-1" },
                   h(
                     "button",
                     {
                       type: "button",
-                      onClick: () => shiftMonth(-1),
-                      className: "px-3 py-1 rounded-lg border border-slate-300 text-xs font-bold"
+                      onClick: () => toggleCardSyncToCalendar(task),
+                      className: `p-1.5 rounded-lg transition ${syncEnabled ? "text-amber-600 hover:bg-amber-50" : "text-slate-400 hover:bg-slate-100"}`
                     },
-                    "前月"
+                    h(Icon, { name: syncEnabled ? "calendar" : "calendarOff", className: "w-4 h-4" })
+                  ),
+                  syncEnabled &&
+                    h(
+                      "a",
+                      {
+                        href: buildGoogleCalendarUrl(task),
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        className: "px-1.5 py-1 rounded-lg text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100"
+                      },
+                      "連携"
+                    ),
+                  h(
+                    "button",
+                    { type: "button", onClick: () => openEditModal(task), className: "p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" },
+                    h(Icon, { name: "edit", className: "w-4 h-4" })
+                  )
+                )
+              ),
+              h(
+                "h3",
+                {
+                  onClick: () => openEditModal(task),
+                  className: `text-[15px] font-bold leading-snug cursor-pointer mb-2.5 ${task.status === "done" ? "line-through text-slate-400" : "text-slate-900"}`
+                },
+                task.title
+              ),
+              h(
+                "div",
+                { className: "flex items-center gap-2.5 mb-3" },
+                h(
+                  "div",
+                  { className: "flex-1 h-2 bg-slate-100 rounded-full overflow-hidden" },
+                  h("div", { className: `h-full rounded-full transition-all duration-300 ${task.status === "done" ? "bg-emerald-500" : isWork ? "bg-blue-600" : "bg-emerald-600"}`, style: { width: `${task.progress}%` } })
+                ),
+                h("span", { className: "text-xs font-extrabold text-slate-800 w-9 text-right" }, `${task.progress}%`)
+              ),
+              h(
+                "div",
+                { className: "flex items-center justify-between gap-2" },
+                h(
+                  "div",
+                  { className: "flex bg-slate-100 p-0.5 rounded-lg" },
+                  [
+                    { id: "todo", label: "未着手" },
+                    { id: "in_progress", label: "進行中" },
+                    { id: "done", label: "完了" }
+                  ].map((st) =>
+                    h(
+                      "button",
+                      {
+                        key: st.id,
+                        type: "button",
+                        onClick: () => changeStatusQuick(task, st.id),
+                        className: `px-2 py-1 rounded-md text-[11px] font-bold transition ${task.status === st.id ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"}`
+                      },
+                      st.label
+                    )
+                  )
+                ),
+                hasDetails &&
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => toggleExpandCard(task.id),
+                      className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 text-[11px] font-bold"
+                    },
+                    h("span", null, `${subtasks.length > 0 ? `作業 ${doneSubCount}/${subtasks.length}` : "メモ・添付"}${attachments.length > 0 ? ` 📎${attachments.length}` : ""}`),
+                    h(Icon, { name: isExpanded ? "chevronUp" : "chevronDown", className: "w-3.5 h-3.5" })
+                  )
+              )
+            ),
+            hasDetails &&
+              isExpanded &&
+              h(
+                "div",
+                { className: "px-3.5 sm:px-4 pb-3.5 pt-2.5 bg-slate-50/90 border-t border-slate-100 space-y-2.5" },
+                subtasks.length > 0 &&
+                  h(
+                    "div",
+                    { className: "space-y-1.5" },
+                    subtasks.map((sub) =>
+                      h(
+                        "label",
+                        { key: sub.id, className: "flex items-start gap-2 text-xs cursor-pointer select-none bg-white p-2 rounded-xl border border-slate-200/70" },
+                        h("input", { type: "checkbox", checked: Boolean(sub.done), onChange: () => toggleCardSubtask(task, sub.id), className: "w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0" }),
+                        h(
+                          "div",
+                          { className: "flex-1 min-w-0 space-y-1" },
+                          h("div", { className: sub.done ? "line-through text-slate-400" : "text-slate-800 font-semibold" }, sub.text),
+                          (sub.dueDate || formatSubtaskTimeRange(sub) || sub.assigneeNote || sub.prepItems) &&
+                            h(
+                              "div",
+                              { className: "flex flex-wrap items-center gap-1 text-[10px]" },
+                              sub.dueDate && h("span", { className: "px-1.5 py-0.5 rounded bg-slate-100 text-slate-600" }, `期日: ${sub.dueDate}`),
+                              formatSubtaskTimeRange(sub) && h("span", { className: "px-1.5 py-0.5 rounded bg-sky-50 text-sky-700" }, `時間: ${formatSubtaskTimeRange(sub)}`),
+                              sub.assigneeNote && h("span", { className: "px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700" }, `担当: ${sub.assigneeNote}`),
+                              sub.prepItems && h("span", { className: "px-1.5 py-0.5 rounded bg-amber-50 text-amber-800" }, `準備: ${sub.prepItems}`)
+                            )
+                        )
+                      )
+                    )
+                  ),
+                task.memo && h("p", { className: "text-xs text-slate-600 whitespace-pre-line bg-white p-2.5 rounded-xl border border-slate-200/70" }, task.memo),
+                attachments.length > 0 &&
+                  h(
+                    "div",
+                    { className: "flex flex-wrap gap-1.5" },
+                    attachments.map((att) =>
+                      h(
+                        "button",
+                        {
+                          key: att.id,
+                          type: "button",
+                          onClick: () => setPreviewAttachment(att),
+                          className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-[11px] font-semibold"
+                        },
+                        h(Icon, { name: "paperclip", className: "w-3 h-3 shrink-0" }),
+                        h("span", { className: "truncate max-w-[160px]" }, att.name)
+                      )
+                    )
+                  )
+              )
+          );
+        };
+
+        const modalHasSubtasks = formSubtasks.filter((s) => (s.text || "").trim() !== "").length > 0;
+        const modalDoneCount = formSubtasks.filter((s) => (s.text || "").trim() !== "" && s.done).length;
+        const modalTotalCount = formSubtasks.filter((s) => (s.text || "").trim() !== "").length;
+
+        return h(
+          "div",
+          { className: "min-h-screen flex flex-col pb-24 md:pb-10" },
+          toast && h("div", { className: "fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-full shadow-lg" }, toast),
+
+          pendingCalendarTask &&
+            h(
+              "div",
+              { className: "fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3 shadow-xl flex items-center justify-between gap-2" },
+              h("div", { className: "text-xs font-bold" }, `「${pendingCalendarTask.title}」をGoogleカレンダーに保存できます`),
+              h(
+                "div",
+                { className: "flex items-center gap-1.5 shrink-0" },
+                h(
+                  "a",
+                  {
+                    href: buildGoogleCalendarUrl(pendingCalendarTask),
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    onClick: () => setPendingCalendarTask(null),
+                    className: "px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold"
+                  },
+                  "開く"
+                ),
+                h("button", { type: "button", onClick: () => setPendingCalendarTask(null), className: "p-1 rounded-lg text-amber-700 hover:bg-amber-100" }, h(Icon, { name: "x", className: "w-4 h-4" }))
+              )
+            ),
+
+          conflictPrompt &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" },
+              h(
+                "div",
+                { className: "w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-4" },
+                h(
+                  "div",
+                  { className: "space-y-1" },
+                  h("div", { className: "text-xs font-extrabold text-amber-700 bg-amber-50 inline-flex px-2.5 py-1 rounded-full" }, "カレンダーの予定が被っています"),
+                  h("h3", { className: "text-base font-extrabold text-slate-900 pt-1" }, "被る予定を上書き保存しますか？"),
+                  h("p", { className: "text-xs text-slate-600" }, `「${conflictPrompt.payload.title}」（${conflictPrompt.payload.date} ${conflictPrompt.payload.dueTime || conflictPrompt.payload.startTime || ""}）と以下の予定が重複しています。`)
+                ),
+                h(
+                  "div",
+                  { className: "space-y-1.5 max-h-40 overflow-y-auto bg-slate-50 p-2.5 rounded-2xl border border-slate-200" },
+                  conflictPrompt.conflicts.map((c) =>
+                    h(
+                      "div",
+                      { key: c.id, className: "text-xs bg-white px-3 py-2 rounded-xl border border-slate-200 flex items-center justify-between gap-2" },
+                      h("span", { className: "font-bold text-slate-800 truncate" }, c.title),
+                      h("span", { className: "text-[11px] text-slate-500 shrink-0" }, `${c.date} ${c.dueTime || c.endTime || c.startTime || ""}`)
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "flex flex-col sm:flex-row gap-2" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () =>
+                        commitSaveTask(conflictPrompt.payload, {
+                          overwriteConflicts: true,
+                          conflictIds: conflictPrompt.conflicts.map((c) => c.id),
+                          isEditing: conflictPrompt.isEditing
+                        }),
+                      className: "flex-1 py-2.5 px-3 rounded-xl bg-amber-600 text-white text-xs font-extrabold hover:bg-amber-700"
+                    },
+                    "上書き保存する"
                   ),
                   h(
                     "button",
                     {
                       type: "button",
-                      onClick: () => shiftMonth(1),
-                      className: "px-3 py-1 rounded-lg border border-slate-300 text-xs font-bold"
+                      onClick: () => commitSaveTask(conflictPrompt.payload, { overwriteConflicts: false, isEditing: conflictPrompt.isEditing }),
+                      className: "flex-1 py-2.5 px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold hover:bg-slate-200"
                     },
-                    "翌月"
+                    "そのまま追加保存"
+                  ),
+                  h(
+                    "button",
+                    { type: "button", onClick: () => setConflictPrompt(null), className: "py-2.5 px-3 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50" },
+                    "キャンセル"
+                  )
+                )
+              )
+            ),
+
+          // ヘッダー
+          h(
+            "header",
+            { className: "sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200" },
+            h(
+              "div",
+              { className: "max-w-5xl mx-auto px-4 h-13 py-2 flex items-center justify-between" },
+              h(
+                "div",
+                { className: "flex items-center gap-2" },
+                h("div", { className: "w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-2xs" }, h(Icon, { name: "calendar", className: "w-4 h-4" })),
+                h("h1", { className: "text-base font-extrabold text-slate-900" }, "進捗管理")
+              ),
+              h(
+                "div",
+                { className: "flex items-center gap-2" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => {
+                      setInputSyncCode(syncCode);
+                      setIsSyncModalOpen(true);
+                    },
+                    className: `flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                      cloudStatus === "connected" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200"
+                    }`
+                  },
+                  h(Icon, { name: "cloud", className: "w-3.5 h-3.5" }),
+                  h("span", null, cloudStatus === "connected" ? "同期中" : "同期設定")
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => {
+                      const count = exportTasksToICS(filteredTasks);
+                      showToast(`カレンダー保存ONの${count}件を(.ics)出力しました`);
+                    },
+                    className: "hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                  },
+                  h(Icon, { name: "download", className: "w-3.5 h-3.5" }),
+                  h("span", null, ".ics出力")
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => openCreateModal(),
+                    className: "hidden md:flex items-center gap-1 px-4 py-1.5 rounded-full text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-2xs"
+                  },
+                  h(Icon, { name: "plus", className: "w-4 h-4" }),
+                  h("span", null, "新規追加")
+                )
+              )
+            )
+          ),
+
+          // メイン
+          h(
+            "main",
+            { className: "flex-1 max-w-5xl w-full mx-auto px-4 pt-3.5 space-y-4" },
+            // 統計カード
+            h(
+              "section",
+              { className: "grid grid-cols-3 gap-2 sm:gap-3" },
+              [
+                { id: "all", label: "すべて", stat: stats.all, activeClass: "bg-slate-900 text-white border-slate-900 shadow-xs", barClass: "bg-indigo-400", icon: null },
+                { id: "work", label: "仕事", stat: stats.work, activeClass: "bg-blue-600 text-white border-blue-600 shadow-xs", barClass: categoryFilter === "work" ? "bg-white" : "bg-blue-600", icon: "briefcase" },
+                { id: "private", label: "個人", stat: stats.private, activeClass: "bg-emerald-600 text-white border-emerald-600 shadow-xs", barClass: categoryFilter === "private" ? "bg-white" : "bg-emerald-600", icon: "home" }
+              ].map((card) =>
+                h(
+                  "button",
+                  {
+                    key: card.id,
+                    type: "button",
+                    onClick: () => setCategoryFilter(card.id),
+                    className: `text-left px-3 py-2.5 rounded-2xl border transition ${categoryFilter === card.id ? card.activeClass : "bg-white text-slate-800 border-slate-200 hover:border-slate-300"}`
+                  },
+                  h(
+                    "div",
+                    { className: "flex items-center justify-between text-[11px] font-bold opacity-85" },
+                    h("span", { className: "flex items-center gap-1" }, card.icon && h(Icon, { name: card.icon, className: "w-3 h-3" }), card.label),
+                    h("span", null, `${card.stat.done}/${card.stat.total}`)
+                  ),
+                  h("div", { className: "text-lg sm:text-xl font-extrabold mt-0.5" }, `${card.stat.avg}%`),
+                  h(
+                    "div",
+                    { className: "w-full h-1 rounded-full bg-slate-300/30 mt-1.5 overflow-hidden" },
+                    h("div", { className: `h-full rounded-full transition-all ${card.barClass}`, style: { width: `${card.stat.avg}%` } })
+                  )
+                )
+              )
+            ),
+
+            // ステータス＆タブバー
+            h(
+              "section",
+              { className: "flex flex-wrap items-center justify-between gap-2" },
+              h(
+                "div",
+                { className: "flex items-center gap-1.5 overflow-x-auto" },
+                [
+                  { id: "all", label: "すべて" },
+                  { id: "todo", label: "未着手" },
+                  { id: "in_progress", label: "進行中" },
+                  { id: "done", label: "完了" }
+                ].map((st) =>
+                  h(
+                    "button",
+                    {
+                      key: st.id,
+                      type: "button",
+                      onClick: () => setStatusFilter(st.id),
+                      className: `px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition ${statusFilter === st.id ? "bg-slate-800 text-white" : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"}`
+                    },
+                    st.label
                   )
                 )
               ),
               h(
                 "div",
-                { className: "grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-500" },
-                ["日", "月", "火", "水", "木", "金", "土"].map((w) => h("div", { key: w }, w))
-              ),
-              h(
-                "div",
-                { className: "grid grid-cols-7 gap-1.5" },
-                monthCells.map((dateKey, idx) => {
-                  if (!dateKey) return h("div", { key: `empty-${idx}`, className: "h-20 rounded-xl bg-slate-50/60" });
-                  const hasMemo = Boolean(((dailyMemos && dailyMemos[dateKey]) || "").trim());
-                  const isToday = dateKey === todayStr;
-                  return h(
-                    "div",
-                    {
-                      key: dateKey,
-                      onClick: () => openDiaryModal(dateKey),
-                      className: `h-20 rounded-xl border p-1.5 text-left cursor-pointer flex flex-col justify-between transition ${
-                        isToday
-                          ? "border-blue-500 bg-blue-50/50"
-                          : "border-slate-200 bg-white hover:bg-slate-50"
-                      }`
-                    },
-                    h(
-                      "div",
-                      { className: "flex items-center justify-between" },
-                      h("span", { className: "text-xs font-bold" }, Number(dateKey.slice(-2))),
-                      hasMemo &&
-                        h(
-                          "button",
-                          {
-                            type: "button",
-                            onClick: (e) => {
-                              e.stopPropagation();
-                              openDiaryModal(dateKey);
-                            },
-                            className: "px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
-                          },
-                          "日記"
-                        )
-                    ),
-                    h(
-                      "div",
-                      { className: "text-[10px] text-slate-500 line-clamp-2 whitespace-pre-wrap" },
-                      hasMemo ? dailyMemos[dateKey] : ""
-                    )
-                  );
-                })
-              )
-            ),
-
-          // 日記編集モーダル
-          diaryModalDate &&
-            h(
-              "div",
-              {
-                className: "fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4",
-                onClick: () => !savingDiary && setDiaryModalDate(null)
-              },
-              h(
-                "div",
-                {
-                  className: "w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xl",
-                  onClick: (e) => e.stopPropagation()
-                },
-                h(
-                  "div",
-                  { className: "flex items-center justify-between" },
-                  h("h3", { className: "text-sm font-extrabold" }, `日記編集（${diaryModalDate}）`),
+                { className: "flex items-center gap-2" },
+                activeTab === "list" &&
+                  filteredTasks.length > 0 &&
                   h(
                     "button",
                     {
                       type: "button",
-                      disabled: savingDiary,
-                      onClick: () => setDiaryModalDate(null),
-                      className: "text-xs font-bold text-slate-500 hover:text-slate-800"
+                      onClick: () => expandAllCards(!Object.values(expandedTaskIds).some(Boolean)),
+                      className: "px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
                     },
-                    "閉じる"
+                    Object.values(expandedTaskIds).some(Boolean) ? "詳細を閉じる" : "詳細を開く"
+                  ),
+                h(
+                  "div",
+                  { className: "hidden md:flex items-center bg-slate-200/70 p-0.5 rounded-xl" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => setActiveTab("today"),
+                      className: `flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${activeTab === "today" ? "bg-white text-amber-700 shadow-2xs" : "text-slate-600"}`
+                    },
+                    h(Icon, { name: "sun", className: "w-3.5 h-3.5 text-amber-500" }),
+                    h("span", null, "今日の作業"),
+                    h("span", { className: "px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px]" }, `${todaySubtaskCounts.done}/${todaySubtaskCounts.total}`)
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => setActiveTab("list"),
+                      className: `flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${activeTab === "list" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`
+                    },
+                    h(Icon, { name: "list", className: "w-3.5 h-3.5" }),
+                    "タスク一覧"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => setActiveTab("calendar"),
+                      className: `flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${activeTab === "calendar" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`
+                    },
+                    h(Icon, { name: "calendar", className: "w-3.5 h-3.5" }),
+                    "カレンダー"
                   )
+                )
+              )
+            ),
+
+            // タブ: 今日の作業
+            activeTab === "today" &&
+              h(
+                "section",
+                { className: "space-y-3.5" },
+                renderDailyMemoCard(),
+                renderDailyHabitProgressCard(),
+                h(
+                  "div",
+                  { className: "bg-amber-50/80 border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2" },
+                  h(
+                    "div",
+                    null,
+                    h("div", { className: "flex items-center gap-1.5 text-xs font-extrabold text-amber-900" }, h(Icon, { name: "sun", className: "w-4 h-4 text-amber-600" }), `今日（${todayStr}）が期日の作業項目`),
+                    h("p", { className: "text-[11px] text-amber-700 mt-0.5" }, "すべてのタスクから今日の作業項目を抜き出しています。チェックすると親タスクの進捗も自動更新されます。")
+                  ),
+                  h("div", { className: "text-right shrink-0" }, h("span", { className: "text-base font-extrabold text-amber-900" }, `${todaySubtaskCounts.done}/${todaySubtaskCounts.total}`), h("div", { className: "text-[10px] font-bold text-amber-700" }, "完了"))
+                ),
+                todaySubtasks.length === 0
+                  ? h(
+                      "div",
+                      { className: "bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2" },
+                      h("p", { className: "text-sm font-bold text-slate-600" }, `今日（${todayStr}）が期日の作業項目はありません`),
+                      h("p", { className: "text-xs text-slate-400" }, "タスク編集の「具体的な作業内容」で完了日を今日に設定するとここに表示されます。")
+                    )
+                  : h(
+                      "div",
+                      { className: "space-y-2.5" },
+                      todaySubtasks.map(({ taskId, taskTitle, category, taskObj, subtask }) => {
+                        const isWork = category === "work";
+                        const timeRange = formatSubtaskTimeRange(subtask);
+                        return h(
+                          "div",
+                          { key: `${taskId}-${subtask.id}`, className: `bg-white rounded-2xl border p-3.5 sm:p-4 transition shadow-2xs ${subtask.done ? "border-slate-200/80 bg-slate-50/60" : "border-slate-200 hover:border-amber-300"}` },
+                          h(
+                            "div",
+                            { className: "flex items-start gap-3" },
+                            h("input", { type: "checkbox", checked: Boolean(subtask.done), onChange: () => toggleCardSubtask(taskObj, subtask.id), className: "w-5 h-5 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0" }),
+                            h(
+                              "div",
+                              { className: "flex-1 min-w-0 space-y-1.5" },
+                              h(
+                                "div",
+                                { className: "flex items-center justify-between gap-2" },
+                                h(
+                                  "div",
+                                  { className: "flex items-center gap-1.5 flex-wrap" },
+                                  h("span", { className: `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${isWork ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}` }, h(Icon, { name: isWork ? "briefcase" : "home", className: "w-3 h-3" }), isWork ? "仕事" : "個人"),
+                                  timeRange && h("span", { className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 text-[10px] font-bold" }, h(Icon, { name: "clock", className: "w-3 h-3" }), timeRange),
+                                  h("span", { className: "text-[11px] font-semibold text-slate-500 truncate" }, `親タスク: ${taskTitle}`)
+                                ),
+                                h("button", { type: "button", onClick: () => openEditModal(taskObj), className: "p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0" }, h(Icon, { name: "edit", className: "w-4 h-4" }))
+                              ),
+                              h("div", { onClick: () => toggleCardSubtask(taskObj, subtask.id), className: `text-sm font-bold cursor-pointer ${subtask.done ? "line-through text-slate-400" : "text-slate-900"}` }, subtask.text),
+                              (subtask.assigneeNote || subtask.prepItems) &&
+                                h(
+                                  "div",
+                                  { className: "flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]" },
+                                  subtask.assigneeNote && h("span", { className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-medium" }, h(Icon, { name: "user", className: "w-3 h-3 text-indigo-500" }), subtask.assigneeNote),
+                                  subtask.prepItems && h("span", { className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 font-medium" }, h(Icon, { name: "bag", className: "w-3 h-3 text-amber-600" }), `準備: ${subtask.prepItems}`)
+                                )
+                            )
+                          )
+                        );
+                      })
+                    )
+              ),
+
+            // タブ: タスク一覧
+            activeTab === "list" &&
+              h(
+                "section",
+                { className: "space-y-5" },
+                (groupedTasks.urgent.length > 0 || todaySubtasks.length > 0 || habits.length > 0) &&
+                  h(
+                    "div",
+                    { className: "space-y-3" },
+                    h("div", { className: "flex items-center gap-2 px-1" }, h("span", { className: "w-2 h-2 rounded-full bg-rose-500" }), h("h2", { className: "text-xs font-extrabold text-slate-700 tracking-wide" }, `本日期限・期限超過（タスク${groupedTasks.urgent.length}件 / 本日期日サブタスク${todaySubtasks.length}件）`)),
+                    renderDailyHabitProgressCard(),
+                    groupedTasks.urgent.length > 0 && h("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3" }, groupedTasks.urgent.map(renderTaskCard))
+                  ),
+                filteredTasks.length === 0 &&
+                  todaySubtasks.length === 0 &&
+                  habits.length === 0 &&
+                  h(
+                    "div",
+                    { className: "bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center" },
+                    h("p", { className: "text-sm text-slate-500 mb-3" }, "該当するタスクがありません"),
+                    h("button", { type: "button", onClick: () => openCreateModal(), className: "inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-indigo-600 text-white text-xs font-bold" }, h(Icon, { name: "plus", className: "w-4 h-4" }), "新しいタスクを追加")
+                  ),
+                groupedTasks.upcoming.length > 0 &&
+                  h(
+                    "div",
+                    { className: "space-y-2.5" },
+                    h("div", { className: "flex items-center gap-2 px-1" }, h("span", { className: "w-2 h-2 rounded-full bg-indigo-500" }), h("h2", { className: "text-xs font-extrabold text-slate-700 tracking-wide" }, `今後の予定（${groupedTasks.upcoming.length}件）`)),
+                    h("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3" }, groupedTasks.upcoming.map(renderTaskCard))
+                  ),
+                groupedTasks.completed.length > 0 &&
+                  h(
+                    "div",
+                    { className: "space-y-2.5" },
+                    h(
+                      "button",
+                      { type: "button", onClick: () => setShowCompletedSection((v) => !v), className: "flex items-center justify-between w-full px-2 py-1.5 rounded-xl bg-slate-200/60 hover:bg-slate-200 text-xs font-extrabold text-slate-600 transition" },
+                      h("span", { className: "flex items-center gap-2" }, h("span", { className: "w-2 h-2 rounded-full bg-emerald-500" }), `完了済み（${groupedTasks.completed.length}件）`),
+                      h(Icon, { name: showCompletedSection ? "chevronUp" : "chevronDown", className: "w-4 h-4" })
+                    ),
+                    showCompletedSection && h("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3" }, groupedTasks.completed.map(renderTaskCard))
+                  )
+              ),
+
+            // タブ: カレンダー（タスク＋サブタスク＋日次メモバッジ）
+            activeTab === "calendar" &&
+              h(
+                "section",
+                { className: "bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs" },
+                h(
+                  "div",
+                  { className: "flex flex-wrap items-center justify-between gap-2 mb-3" },
+                  h(
+                    "div",
+                    null,
+                    h("h2", { className: "text-base font-bold text-slate-900" }, `${calendarMonth.getFullYear()}年 ${calendarMonth.getMonth() + 1}月`),
+                    h(
+                      "div",
+                      { className: "flex items-center gap-3 text-[11px] text-slate-500 mt-0.5" },
+                      h("span", { className: "inline-flex items-center gap-1" }, h("span", { className: "w-2.5 h-2.5 rounded-xs bg-blue-100 border border-blue-300 inline-block" }), " 全体完了日"),
+                      h("span", { className: "inline-flex items-center gap-1" }, h("span", { className: "w-2.5 h-2.5 rounded-xs bg-white border border-dashed border-indigo-400 inline-block" }), " └ 個別作業完了日"),
+                      h("span", { className: "inline-flex items-center gap-1" }, h("span", { className: "px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-bold" }, "日記"), " メモあり")
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "flex items-center gap-1" },
+                    h("button", { type: "button", onClick: () => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1)), className: "p-2 rounded-xl border border-slate-200 hover:bg-slate-50" }, h(Icon, { name: "chevronLeft", className: "w-4 h-4" })),
+                    h("button", { type: "button", onClick: () => { const now = new Date(); setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1)); }, className: "px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50" }, "今月"),
+                    h("button", { type: "button", onClick: () => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1)), className: "p-2 rounded-xl border border-slate-200 hover:bg-slate-50" }, h(Icon, { name: "chevronRight", className: "w-4 h-4" }))
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "grid grid-cols-7 text-center text-[11px] font-bold text-slate-400 pb-2" },
+                  h("div", { className: "text-rose-500" }, "日"),
+                  h("div", null, "月"),
+                  h("div", null, "火"),
+                  h("div", null, "水"),
+                  h("div", null, "木"),
+                  h("div", null, "金"),
+                  h("div", { className: "text-blue-500" }, "土")
+                ),
+                h(
+                  "div",
+                  { className: "grid grid-cols-7 gap-1" },
+                  calendarDays.map((dateStr, idx) => {
+                    if (!dateStr) return h("div", { key: `empty-${idx}`, className: "min-h-[88px] bg-slate-50/50 rounded-xl" });
+                    const dayItems = calendarEventsByDate[dateStr] || [];
+                    const hasMemo = Boolean(((dailyMemos && dailyMemos[dateStr]) || "").trim());
+                    const isToday = dateStr === todayStr;
+                    return h(
+                      "div",
+                      {
+                        key: dateStr,
+                        onClick: () => openCreateModal(dateStr),
+                        className: `min-h-[88px] p-1 rounded-xl border cursor-pointer transition flex flex-col ${isToday ? "border-indigo-400 bg-indigo-50/30" : "border-slate-100 hover:border-slate-300"}`
+                      },
+                      h(
+                        "div",
+                        { className: "flex items-center justify-between mb-1" },
+                        h("span", { className: `text-xs font-bold inline-flex w-5 h-5 items-center justify-center rounded-full ${isToday ? "bg-indigo-600 text-white" : "text-slate-700"}` }, Number(dateStr.split("-")[2])),
+                        hasMemo &&
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                openDiaryModal(dateStr);
+                              },
+                              className: "px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold"
+                            },
+                            "日記"
+                          )
+                      ),
+                      h(
+                        "div",
+                        { className: "space-y-1 overflow-hidden" },
+                        dayItems.slice(0, 4).map((item) => {
+                          const isWork = item.category === "work";
+                          return h(
+                            "div",
+                            {
+                              key: item.key,
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                openEditModal(item.task);
+                              },
+                              className: `text-[10px] leading-tight px-1.5 py-0.5 rounded truncate font-bold ${item.done ? "line-through opacity-60 " : ""}${
+                                item.type === "task"
+                                  ? isWork ? "bg-blue-100 text-blue-800" : "bg-emerald-100 text-emerald-800"
+                                  : isWork ? "bg-white border border-dashed border-blue-300 text-blue-700" : "bg-white border border-dashed border-emerald-300 text-emerald-700"
+                              }`
+                            },
+                            item.type === "task" ? item.title : `└ ${item.title}`
+                          );
+                        }),
+                        dayItems.length > 4 && h("div", { className: "text-[10px] text-slate-400 font-bold pl-1" }, `+${dayItems.length - 4}件`)
+                      )
+                    );
+                  })
+                )
+              )
+          ),
+
+          // モバイル下部ナビ
+          h(
+            "nav",
+            { className: "md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 bottom-nav-safe" },
+            h(
+              "div",
+              { className: "grid grid-cols-4 items-center h-16 px-1" },
+              h("button", { type: "button", onClick: () => setActiveTab("today"), className: `flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${activeTab === "today" ? "text-amber-600" : "text-slate-400"}` }, h(Icon, { name: "sun", className: "w-5 h-5" }), h("span", null, "今日の作業")),
+              h("button", { type: "button", onClick: () => setActiveTab("list"), className: `flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${activeTab === "list" ? "text-indigo-600" : "text-slate-400"}` }, h(Icon, { name: "list", className: "w-5 h-5" }), h("span", null, "タスク一覧")),
+              h("div", { className: "flex justify-center" }, h("button", { type: "button", onClick: () => openCreateModal(), className: "w-11 h-11 -mt-3 rounded-full bg-indigo-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition" }, h(Icon, { name: "plus", className: "w-6 h-6" }))),
+              h("button", { type: "button", onClick: () => setActiveTab("calendar"), className: `flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${activeTab === "calendar" ? "text-indigo-600" : "text-slate-400"}` }, h(Icon, { name: "calendar", className: "w-5 h-5" }), h("span", null, "カレンダー"))
+            )
+          ),
+
+          // 日記編集モーダル（空保存で墓石削除）
+          diaryModalDate &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4", onClick: () => !savingDiary && setDiaryModalDate(null) },
+              h(
+                "div",
+                { className: "w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xl", onClick: (e) => e.stopPropagation() },
+                h(
+                  "div",
+                  { className: "flex items-center justify-between" },
+                  h("h3", { className: "text-sm font-extrabold" }, `日記編集（${diaryModalDate}）`),
+                  h("button", { type: "button", disabled: savingDiary, onClick: () => setDiaryModalDate(null), className: "text-xs font-bold text-slate-500" }, "閉じる")
                 ),
                 h("textarea", {
                   rows: 8,
@@ -682,25 +2166,345 @@
                 h(
                   "div",
                   { className: "flex flex-wrap justify-end gap-2" },
+                  h("button", { type: "button", disabled: savingDiary, onClick: () => handleSaveDiaryForDate(diaryModalDate, ""), className: "px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold" }, "空保存で削除"),
+                  h("button", { type: "button", disabled: savingDiary, onClick: () => handleSaveDiaryForDate(diaryModalDate, diaryDraft), className: "px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold" }, savingDiary ? "保存中..." : "保存して同期")
+                )
+              )
+            ),
+
+          // 日課管理モーダル
+          isHabitManageOpen &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs" },
+              h(
+                "div",
+                { className: "w-full max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[88vh] overflow-y-auto animate-slide-up shadow-2xl" },
+                h(
+                  "div",
+                  { className: "flex items-center justify-between mb-3" },
+                  h("h2", { className: "text-lg font-extrabold text-slate-900 flex items-center gap-2" }, h(Icon, { name: "repeat", className: "w-5 h-5 text-teal-600" }), "毎日の日課を設定"),
+                  h("button", { type: "button", onClick: () => setIsHabitManageOpen(false), className: "p-2 rounded-full bg-slate-100 text-slate-500" }, h(Icon, { name: "x", className: "w-5 h-5" }))
+                ),
+                h(
+                  "form",
+                  { onSubmit: addHabitItem, className: "space-y-2.5 mb-4 bg-slate-50 p-3 rounded-2xl border border-slate-200" },
+                  h("input", { type: "text", value: newHabitTitle, onChange: (e) => setNewHabitTitle(e.target.value), placeholder: "毎日の日課を入力（例：朝散歩、体重記録）", className: "w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm" }),
                   h(
-                    "button",
-                    {
-                      type: "button",
-                      disabled: savingDiary,
-                      onClick: () => handleSaveDiaryForDate(diaryModalDate, ""),
-                      className: "px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
-                    },
-                    "空保存で削除"
+                    "div",
+                    { className: "flex items-center gap-2" },
+                    h("select", { value: newHabitCategory, onChange: (e) => setNewHabitCategory(e.target.value), className: "px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" }, h("option", { value: "private" }, "個人"), h("option", { value: "work" }, "仕事")),
+                    h("button", { type: "submit", className: "flex-1 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700" }, "＋ 日課を追加")
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "space-y-2" },
+                  habits.map((item) => {
+                    const isDoneToday = (item.completedDates || []).includes(todayStr);
+                    return h(
+                      "div",
+                      { key: item.id, className: "flex items-center justify-between gap-2 bg-white px-3 py-2.5 rounded-xl border border-slate-200 text-xs" },
+                      h(
+                        "label",
+                        { className: "flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer" },
+                        h("input", { type: "checkbox", checked: isDoneToday, onChange: () => toggleHabitToday(item.id), className: "w-4 h-4 rounded accent-teal-600 cursor-pointer shrink-0" }),
+                        h("span", { className: `font-bold truncate ${isDoneToday ? "line-through text-slate-400" : "text-slate-800"}` }, item.title),
+                        h("span", { className: `px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${item.category === "work" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}` }, item.category === "work" ? "仕事" : "個人")
+                      ),
+                      h("button", { type: "button", onClick: () => deleteHabitItem(item.id), className: "p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 shrink-0" }, h(Icon, { name: "trash", className: "w-4 h-4" }))
+                    );
+                  })
+                )
+              )
+            ),
+
+          // タスク作成・編集モーダル
+          isModalOpen &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs" },
+              h(
+                "div",
+                { className: "w-full max-w-lg bg-white rounded-t-3xl md:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up shadow-2xl" },
+                h(
+                  "div",
+                  { className: "px-5 pt-3.5 pb-3 border-b border-slate-200 bg-white shrink-0" },
+                  h("div", { className: "w-10 h-1 bg-slate-200 rounded-full mx-auto mb-2.5 md:hidden" }),
+                  h(
+                    "div",
+                    { className: "flex items-center justify-between gap-2" },
+                    h("h2", { className: "text-base sm:text-lg font-extrabold text-slate-900 truncate" }, editingTask ? "タスクの編集" : "新しいタスクを追加"),
+                    h(
+                      "div",
+                      { className: "flex items-center gap-2 shrink-0" },
+                      h("button", { type: "submit", form: "task-edit-form", className: "px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs sm:text-sm hover:bg-indigo-700 shadow-2xs" }, "保存する"),
+                      h("button", { type: "button", onClick: () => setIsModalOpen(false), className: "p-2 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800" }, h(Icon, { name: "x", className: "w-5 h-5" }))
+                    )
+                  )
+                ),
+                h(
+                  "form",
+                  { id: "task-edit-form", onSubmit: handleSaveTask, className: "p-5 pb-safe overflow-y-auto space-y-4" },
+                  h(
+                    "div",
+                    { className: "grid grid-cols-2 gap-2" },
+                    h("button", { type: "button", onClick: () => setFormCategory("work"), className: `flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm border transition ${formCategory === "work" ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-600 border-slate-200"}` }, h(Icon, { name: "briefcase", className: "w-4 h-4" }), " 仕事"),
+                    h("button", { type: "button", onClick: () => setFormCategory("private"), className: `flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm border transition ${formCategory === "private" ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200"}` }, h(Icon, { name: "home", className: "w-4 h-4" }), " プライベート")
                   ),
                   h(
-                    "button",
-                    {
-                      type: "button",
-                      disabled: savingDiary,
-                      onClick: () => handleSaveDiaryForDate(diaryModalDate, diaryDraft),
-                      className: "px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
-                    },
-                    savingDiary ? "保存中..." : "保存して同期"
+                    "div",
+                    null,
+                    h("label", { className: "block text-xs font-bold text-slate-600 mb-1" }, "タスク名・予定タイトル"),
+                    h("input", { type: "text", value: formTitle, onChange: (e) => setFormTitle(e.target.value), placeholder: "例：企画書作成、週末の買い物", className: "w-full px-3.5 py-2.5 rounded-xl border border-slate-300", required: true })
+                  ),
+                  h(
+                    "div",
+                    { className: "flex items-center justify-between gap-3 p-3 rounded-2xl bg-amber-50/80 border border-amber-200/90" },
+                    h(
+                      "div",
+                      { className: "min-w-0" },
+                      h("div", { className: "text-xs font-extrabold text-amber-950 flex items-center gap-1.5" }, h(Icon, { name: formSyncToCalendar ? "calendar" : "calendarOff", className: "w-4 h-4 text-amber-600 shrink-0" }), formSyncToCalendar ? "カレンダーに自動保存する（ON・被りは上書き確認）" : "カレンダーに保存しない（OFF）"),
+                      h("p", { className: "text-[11px] text-amber-800 mt-0.5" }, formSyncToCalendar ? "保存時にApps Script経由でGoogleカレンダーへ自動上書き保存します。" : "このタスクはカレンダーに保存・出力されません。")
+                    ),
+                    h(
+                      "label",
+                      { className: "inline-flex items-center gap-1.5 cursor-pointer shrink-0" },
+                      h("input", { type: "checkbox", checked: !formSyncToCalendar, onChange: (e) => setFormSyncToCalendar(!e.target.checked), className: "w-4 h-4 rounded accent-slate-700 cursor-pointer" }),
+                      h("span", { className: "text-xs font-bold text-slate-800" }, "保存しない")
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "space-y-2" },
+                    h(
+                      "div",
+                      { className: "flex items-center justify-between" },
+                      h("label", { className: "text-xs font-bold text-slate-600" }, "完了日付・完了時間（全体）"),
+                      h(
+                        "div",
+                        { className: "flex gap-1" },
+                        [
+                          { label: "今日", val: getOffsetDate(0) },
+                          { label: "明日", val: getOffsetDate(1) },
+                          { label: "今週末", val: getWeekendDate() },
+                          { label: "来週", val: getOffsetDate(7) }
+                        ].map((p) =>
+                          h(
+                            "button",
+                            {
+                              key: p.label,
+                              type: "button",
+                              onClick: () => { setFormDate(p.val); setNewSubtaskDueDate(p.val); },
+                              className: "px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-indigo-100 hover:text-indigo-700"
+                            },
+                            p.label
+                          )
+                        )
+                      )
+                    ),
+                    h(
+                      "div",
+                      { className: "grid grid-cols-1 sm:grid-cols-2 gap-2" },
+                      h("div", null, h("span", { className: "block text-[11px] font-bold text-slate-500 mb-1" }, "完了日付"), h("input", { type: "date", value: formDate, onChange: (e) => setFormDate(e.target.value), className: "w-full px-3 py-2 rounded-xl border border-slate-300" })),
+                      h(
+                        "div",
+                        null,
+                        h("div", { className: "flex items-center justify-between mb-1" }, h("span", { className: "text-[11px] font-bold text-slate-500" }, "完了時間（任意）"), formDueTime && h("button", { type: "button", onClick: () => setFormDueTime(""), className: "text-[10px] text-slate-400 underline" }, "クリア")),
+                        h("input", { type: "time", value: formDueTime, onChange: (e) => setFormDueTime(e.target.value), className: "w-full px-3 py-2 rounded-xl border border-slate-300" })
+                      )
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3" },
+                    h(
+                      "div",
+                      { className: "flex items-center justify-between" },
+                      h("label", { className: "text-xs font-extrabold text-slate-800" }, "具体的な作業内容"),
+                      h("span", { className: "text-xs font-extrabold text-indigo-600" }, modalHasSubtasks ? `${modalDoneCount}/${modalTotalCount}完了 (${formProgress}%)` : `${formProgress}%`)
+                    ),
+                    h(
+                      "div",
+                      { className: "bg-white p-2.5 rounded-xl border border-slate-200 space-y-2" },
+                      h("input", { type: "text", value: newSubtaskText, onChange: (e) => setNewSubtaskText(e.target.value), onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); addFormSubtask(); } }, placeholder: "作業内容を入力（例：資料ドラフト作成）", className: "w-full px-3 py-1.5 rounded-lg border border-slate-300" }),
+                      h(
+                        "div",
+                        { className: "grid grid-cols-1 sm:grid-cols-2 gap-2" },
+                        h("div", { className: "flex items-center gap-1.5" }, h("span", { className: "text-[11px] font-bold text-slate-500 shrink-0" }, "完了日:"), h("input", { type: "date", value: newSubtaskDueDate, onChange: (e) => setNewSubtaskDueDate(e.target.value), className: "flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 text-xs" })),
+                        h("input", { type: "text", value: newSubtaskAssigneeNote, onChange: (e) => setNewSubtaskAssigneeNote(e.target.value), placeholder: "担当者・メモ", className: "w-full px-2.5 py-1 rounded-lg border border-slate-300 text-xs" })
+                      ),
+                      h(
+                        "div",
+                        { className: "flex flex-wrap items-center gap-1.5 bg-sky-50/70 px-2.5 py-1.5 rounded-lg border border-sky-200/80" },
+                        h("span", { className: "text-[11px] font-bold text-sky-800 shrink-0" }, "時間帯(任意):"),
+                        h("input", { type: "time", value: newSubtaskStartTime, onChange: (e) => setNewSubtaskStartTime(e.target.value), className: "px-2 py-0.5 rounded border border-slate-300 bg-white text-xs" }),
+                        h("span", { className: "text-xs text-slate-400" }, "〜"),
+                        h("input", { type: "time", value: newSubtaskEndTime, onChange: (e) => setNewSubtaskEndTime(e.target.value), className: "px-2 py-0.5 rounded border border-slate-300 bg-white text-xs" })
+                      ),
+                      h("input", { type: "text", value: newSubtaskPrepItems, onChange: (e) => setNewSubtaskPrepItems(e.target.value), placeholder: "準備するもの", className: "w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs" }),
+                      h("button", { type: "button", onClick: addFormSubtask, className: "w-full py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" }, "＋ 作業項目を追加する")
+                    ),
+                    formSubtasks.length > 0 &&
+                      h(
+                        "div",
+                        { className: "space-y-2.5" },
+                        formSubtasks.map((sub, idx) =>
+                          h(
+                            "div",
+                            { key: sub.id, className: "bg-white p-2.5 rounded-xl border border-slate-200 space-y-2 shadow-2xs" },
+                            h(
+                              "div",
+                              { className: "flex items-center gap-2" },
+                              h("input", { type: "checkbox", checked: Boolean(sub.done), onChange: () => toggleFormSubtask(sub.id), className: "w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0" }),
+                              h("input", { type: "text", value: sub.text, onChange: (e) => updateFormSubtaskField(sub.id, "text", e.target.value), className: `flex-1 min-w-0 bg-transparent text-sm focus:outline-none ${sub.done ? "line-through text-slate-400" : "text-slate-900 font-bold"}` }),
+                              h("button", { type: "button", onClick: () => moveFormSubtask(idx, -1), disabled: idx === 0, className: "p-1.5 rounded-lg text-slate-500 disabled:opacity-30" }, h(Icon, { name: "chevronUp", className: "w-4 h-4" })),
+                              h("button", { type: "button", onClick: () => moveFormSubtask(idx, 1), disabled: idx === formSubtasks.length - 1, className: "p-1.5 rounded-lg text-slate-500 disabled:opacity-30" }, h(Icon, { name: "chevronDown", className: "w-4 h-4" })),
+                              h("button", { type: "button", onClick: () => removeFormSubtask(sub.id), className: "p-1.5 rounded-lg text-rose-500 hover:bg-rose-50" }, h(Icon, { name: "x", className: "w-4 h-4" }))
+                            ),
+                            h(
+                              "div",
+                              { className: "pl-6 grid grid-cols-1 sm:grid-cols-2 gap-1.5" },
+                              h("input", { type: "date", value: sub.dueDate || "", onChange: (e) => updateFormSubtaskField(sub.id, "dueDate", e.target.value), className: "px-2 py-1 rounded-lg border border-slate-200 text-xs" }),
+                              h("input", { type: "text", value: sub.assigneeNote || "", onChange: (e) => updateFormSubtaskField(sub.id, "assigneeNote", e.target.value), placeholder: "担当者・メモ", className: "px-2 py-1 rounded-lg border border-slate-200 text-xs" })
+                            )
+                          )
+                        )
+                      ),
+                    h(
+                      "div",
+                      null,
+                      h("div", { className: "flex items-center justify-between text-xs mb-1" }, h("span", { className: "font-bold text-slate-700" }, "全体の進捗率"), h("span", { className: "font-extrabold text-slate-900" }, `${formProgress}%`)),
+                      h("div", { className: "w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mb-2" }, h("div", { className: "h-full bg-indigo-600 rounded-full transition-all duration-300", style: { width: `${formProgress}%` } })),
+                      !modalHasSubtasks &&
+                        h("input", {
+                          type: "range",
+                          min: "0",
+                          max: "100",
+                          step: "5",
+                          value: formProgress,
+                          onChange: (e) => {
+                            const v = Number(e.target.value);
+                            setFormProgress(v);
+                            setFormStatus(v === 100 ? "done" : v === 0 ? "todo" : "in_progress");
+                          },
+                          className: "w-full accent-indigo-600"
+                        })
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "space-y-2.5" },
+                    h("label", { className: "block text-xs font-bold text-slate-600 mb-1" }, "補足・メモ"),
+                    h("textarea", { rows: "2", value: formMemo, onChange: (e) => setFormMemo(e.target.value), placeholder: "補足メモや共有事項を入力...", className: "w-full px-3.5 py-2 rounded-xl border border-slate-300" }),
+                    h(
+                      "div",
+                      { className: "p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2" },
+                      h(
+                        "div",
+                        { className: "flex items-center justify-between gap-2" },
+                        h("span", { className: "text-xs font-bold text-slate-700 flex items-center gap-1.5" }, h(Icon, { name: "paperclip", className: "w-3.5 h-3.5 text-indigo-600" }), "添付ファイル（1.5MBまで）"),
+                        h(
+                          "label",
+                          { className: "px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer" },
+                          "ファイルを追加",
+                          h("input", { type: "file", multiple: true, accept: ".pdf,image/*,.txt,.csv,.doc,.docx,.xls,.xlsx", onChange: handleFileUpload, className: "hidden" })
+                        )
+                      ),
+                      formAttachments.map((att) =>
+                        h(
+                          "div",
+                          { key: att.id, className: "flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs" },
+                          h("button", { type: "button", onClick: () => setPreviewAttachment(att), className: "flex items-center gap-2 min-w-0 text-left hover:text-indigo-600" }, h(Icon, { name: "fileText", className: "w-4 h-4 text-indigo-500 shrink-0" }), h("span", { className: "truncate font-semibold text-slate-800" }, att.name), h("span", { className: "text-[10px] text-slate-400 shrink-0" }, `(${formatFileSize(att.size)})`)),
+                          h("div", { className: "flex items-center gap-1 shrink-0" }, h("button", { type: "button", onClick: () => downloadAttachment(att), className: "p-1 rounded-lg text-slate-500 hover:bg-slate-100" }, h(Icon, { name: "download", className: "w-3.5 h-3.5" })), h("button", { type: "button", onClick: () => removeFormAttachment(att.id), className: "p-1 rounded-lg text-rose-500 hover:bg-rose-50" }, h(Icon, { name: "x", className: "w-3.5 h-3.5" })))
+                        )
+                      )
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "flex items-center gap-2 pt-2" },
+                    editingTask && h("button", { type: "button", onClick: () => handleDeleteTask(editingTask.id), className: "p-3 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100" }, h(Icon, { name: "trash", className: "w-5 h-5" })),
+                    formSyncToCalendar &&
+                      h(
+                        "a",
+                        {
+                          href: buildGoogleCalendarUrl({ title: formTitle || "新しい予定", category: formCategory, status: formStatus, progress: formProgress, date: formDate, dueTime: formDueTime, subtasks: formSubtasks, memo: formMemo, attachments: formAttachments }),
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                          className: "flex-1 py-3 px-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-xs flex items-center justify-center gap-1.5"
+                        },
+                        h(Icon, { name: "calendar", className: "w-4 h-4 text-amber-600" }),
+                        "Googleカレンダーへ"
+                      ),
+                    h("button", { type: "submit", className: "flex-1 py-3 px-4 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 shadow-2xs" }, "保存する")
+                  )
+                )
+              )
+            ),
+
+          // 添付プレビューモーダル
+          previewAttachment &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4" },
+              h(
+                "div",
+                { className: "w-full max-w-2xl bg-white rounded-2xl p-4 max-h-[88vh] flex flex-col shadow-2xl" },
+                h(
+                  "div",
+                  { className: "flex items-center justify-between gap-2 pb-3 border-b border-slate-200" },
+                  h("div", { className: "min-w-0" }, h("h3", { className: "text-sm font-extrabold text-slate-900 truncate" }, previewAttachment.name), h("p", { className: "text-[11px] text-slate-500" }, formatFileSize(previewAttachment.size))),
+                  h("div", { className: "flex items-center gap-1.5 shrink-0" }, h("button", { type: "button", onClick: () => downloadAttachment(previewAttachment), className: "inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" }, h(Icon, { name: "download", className: "w-3.5 h-3.5" }), " 保存"), h("button", { type: "button", onClick: () => setPreviewAttachment(null), className: "p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200" }, h(Icon, { name: "x", className: "w-4 h-4" })))
+                ),
+                h(
+                  "div",
+                  { className: "flex-1 overflow-auto mt-3 flex items-center justify-center bg-slate-50 rounded-xl p-2 min-h-[260px]" },
+                  (previewAttachment.type || "").startsWith("image/")
+                    ? h("img", { src: previewAttachment.dataUrl, alt: previewAttachment.name, className: "max-h-[62vh] object-contain rounded-lg" })
+                    : (previewAttachment.type || "").includes("pdf")
+                    ? h("iframe", { src: previewAttachment.dataUrl, title: previewAttachment.name, className: "w-full h-[62vh] rounded-lg border border-slate-200 bg-white" })
+                    : h(
+                        "div",
+                        { className: "text-center p-6 space-y-3" },
+                        h("p", { className: "text-xs text-slate-600" }, "このファイル形式は画面内プレビューに非対応です。「保存」ボタンからダウンロードして開いてください。"),
+                        h("button", { type: "button", onClick: () => downloadAttachment(previewAttachment), className: "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold" }, h(Icon, { name: "download", className: "w-4 h-4" }), " ファイルをダウンロード")
+                      )
+                )
+              )
+            ),
+
+          // 同期設定モーダル
+          isSyncModalOpen &&
+            h(
+              "div",
+              { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/50 backdrop-blur-xs" },
+              h(
+                "div",
+                { className: "w-full max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 pb-safe max-h-[90vh] overflow-y-auto animate-slide-up shadow-2xl" },
+                h(
+                  "div",
+                  { className: "flex items-center justify-between mb-3" },
+                  h("h2", { className: "text-lg font-extrabold text-slate-900" }, "PC・iPhone データ同期"),
+                  h("button", { type: "button", onClick: () => setIsSyncModalOpen(false), className: "p-2 rounded-full bg-slate-100 text-slate-500" }, h(Icon, { name: "x", className: "w-5 h-5" }))
+                ),
+                h(
+                  "div",
+                  { className: "space-y-4 text-xs text-slate-600" },
+                  h(
+                    "div",
+                    { className: "p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5" },
+                    h("div", { className: "flex items-center justify-between" }, h("span", { className: "font-bold text-slate-900 text-sm" }, "1. リアルタイム自動同期（Firebase）"), h("span", { className: `px-2 py-0.5 rounded-full text-[11px] font-bold ${hasFirebase ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}` }, hasFirebase ? "設定済み" : "未設定")),
+                    h("div", { className: "flex gap-2" }, h("input", { type: "text", value: inputSyncCode, onChange: (e) => setInputSyncCode(e.target.value), placeholder: "6桁の同期コード", className: "flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold" }), h("button", { type: "button", onClick: applySyncCode, className: "px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold" }, "接続")),
+                    h("button", { type: "button", onClick: generateNewSyncCode, className: "w-full py-2 rounded-xl bg-white border border-slate-300 text-slate-800 font-bold hover:bg-slate-100" }, "新しい同期コード（6桁）を発行する")
+                  ),
+                  h(
+                    "div",
+                    { className: "p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-2.5" },
+                    h("div", { className: "font-bold text-slate-900 text-sm" }, "2. データ引き継ぎ（テキストコピー）"),
+                    h("button", { type: "button", onClick: copyTransferData, className: "w-full py-2 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center gap-1.5" }, h(Icon, { name: "copy", className: "w-4 h-4" }), " 現在のデータをコピーする"),
+                    h("textarea", { rows: "2", value: transferText, onChange: (e) => setTransferText(e.target.value), placeholder: "引き継ぎコードを貼り付け...", className: "w-full p-2.5 rounded-xl border border-slate-300 bg-white" }),
+                    h("button", { type: "button", onClick: importTransferData, className: "w-full py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 font-bold" }, "貼り付けたデータを読み込む")
                   )
                 )
               )
