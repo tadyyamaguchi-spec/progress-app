@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>進捗管理アプリ（Step A Babel不使用版）</title>
+  <title>進捗管理アプリ（Step B Babel不使用版）</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -33,6 +33,14 @@
     (function () {
       const h = React.createElement;
       const { useState, useEffect, useRef, useMemo } = React;
+
+      const APPS_SCRIPT_CALENDAR_URL =
+        "https://script.google.com/macros/s/AKfycbxKdRVfAl6ILSO5gsjxL1FlML3qyBpmSejvC0TndofLGJMalMMOaidLv7lS0Ft5xJ7pXg/exec";
+
+      // 本番の Firebase Realtime Database URL を維持してください
+      const FIREBASE_CONFIG = {
+        databaseURL: ""
+      };
 
       const STORAGE_KEYS = {
         TASKS: "wp_progress_tasks_v1",
@@ -116,6 +124,17 @@
 
       function App() {
         const todayStr = formatDateKey();
+        const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.trim());
+
+        const [tasks, setTasks] = useState(() => loadJson(STORAGE_KEYS.TASKS, []));
+        const [habits, setHabits] = useState(() => loadJson(STORAGE_KEYS.HABITS, []));
+        const [deletedIds, setDeletedIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_IDS, []));
+        const [deletedHabitIds, setDeletedHabitIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_HABIT_IDS, []));
+        const [syncCode, setSyncCode] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
+        const [syncInput, setSyncInput] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
+        const [cloudStatus, setCloudStatus] = useState(hasFirebase ? "idle" : "disabled");
+        const [lastPushAt, setLastPushAt] = useState("");
+
         const [dailyMemos, setDailyMemos] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMOS, {}));
         const [dailyMemoMeta, setDailyMemoMeta] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMO_META, {}));
         const latestDailyMemosRef = useRef(dailyMemos);
@@ -132,6 +151,96 @@
           try { localStorage.setItem(STORAGE_KEYS.DAILY_MEMO_META, JSON.stringify(dailyMemoMeta)); } catch (e) { console.error(e); }
         }, [dailyMemoMeta]);
 
+        useEffect(() => {
+          try {
+            localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
+            localStorage.setItem(STORAGE_KEYS.HABITS, JSON.stringify(habits));
+            localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
+            localStorage.setItem(STORAGE_KEYS.DELETED_HABIT_IDS, JSON.stringify(deletedHabitIds));
+          } catch (e) {
+            console.error(e);
+          }
+        }, [tasks, habits, deletedIds, deletedHabitIds]);
+
+        // Step B: クラウド上の特定日付メモを削除
+        const deleteDailyMemoFromCloud = async (dateKey, codeOverride) => {
+          const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
+          if (!hasFirebase || !targetCode || !dateKey) return false;
+          const memoUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, "")}/rooms/${encodeURIComponent(
+            targetCode
+          )}/dailyMemos/${encodeURIComponent(dateKey)}.json`;
+          try {
+            const res = await fetch(memoUrl, { method: "DELETE" });
+            return res.ok;
+          } catch (e) {
+            console.error("Failed to delete daily memo from Firebase:", e);
+            return false;
+          }
+        };
+
+        // Step B: ref フォールバック付きの pushToCloud
+        const pushToCloud = async (
+          nextTasks = tasks,
+          nextHabits = habits,
+          nextDeletedIds = deletedIds,
+          nextDeletedHabitIds = deletedHabitIds,
+          codeOverride,
+          nextDailyMemos,
+          nextDailyMemoMeta
+        ) => {
+          const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
+          if (!hasFirebase || !targetCode) return false;
+
+          const payloadDailyMemos =
+            nextDailyMemos !== undefined ? nextDailyMemos : latestDailyMemosRef.current;
+          const payloadDailyMemoMeta =
+            nextDailyMemoMeta !== undefined ? nextDailyMemoMeta : latestDailyMemoMetaRef.current;
+
+          const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, "")}/rooms/${encodeURIComponent(
+            targetCode
+          )}.json`;
+          try {
+            const res = await fetch(dbUrl, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                tasks: nextTasks,
+                habits: nextHabits,
+                dailyMemos: payloadDailyMemos,
+                dailyMemoMeta: payloadDailyMemoMeta,
+                deletedIds: nextDeletedIds,
+                deletedHabitIds: nextDeletedHabitIds,
+                updatedAt: Date.now()
+              })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            setCloudStatus("connected");
+            setLastPushAt(new Date().toLocaleTimeString("ja-JP"));
+            return true;
+          } catch {
+            setCloudStatus("error");
+            return false;
+          }
+        };
+
+        const handleSaveSyncCode = async (e) => {
+          e.preventDefault();
+          const code = syncInput.trim();
+          setSyncCode(code);
+          localStorage.setItem(STORAGE_KEYS.SYNC_CODE, code);
+          if (code && hasFirebase) {
+            await pushToCloud(
+              tasks,
+              habits,
+              deletedIds,
+              deletedHabitIds,
+              code,
+              latestDailyMemosRef.current,
+              latestDailyMemoMetaRef.current
+            );
+          }
+        };
+
         const memoCount = useMemo(
           () => Object.keys(dailyMemos || {}).filter((k) => (dailyMemos[k] || "").trim()).length,
           [dailyMemos]
@@ -142,9 +251,37 @@
           { className: "max-w-3xl mx-auto p-6 space-y-4" },
           h(
             "div",
-            { className: "bg-white rounded-2xl border border-slate-200 p-4" },
-            h("h1", { className: "text-lg font-extrabold" }, "Step A Babel不使用版（表示OK）"),
-            h("p", { className: "text-xs text-slate-500 mt-1" }, `今日: ${todayStr} / 保存済みメモ日数: ${memoCount}日`)
+            { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-2" },
+            h("h1", { className: "text-lg font-extrabold" }, "Step B Babel不使用版（表示OK）"),
+            h(
+              "p",
+              { className: "text-xs text-slate-500" },
+              `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${lastPushAt ? ` / 最終送信: ${lastPushAt}` : ""}`
+            ),
+            h(
+              "form",
+              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2 pt-2" },
+              h("input", {
+                value: syncInput,
+                onChange: (e) => setSyncInput(e.target.value),
+                placeholder: "同期コード",
+                className: "px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+              }),
+              h(
+                "button",
+                { type: "submit", className: "px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold" },
+                "コード反映＆送信テスト"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  onClick: () => deleteDailyMemoFromCloud(todayStr),
+                  className: "px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
+                },
+                "今日メモ削除APIテスト"
+              )
+            )
           )
         );
       }
