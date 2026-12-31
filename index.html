@@ -314,4 +314,46 @@
           h(
             "div",
             { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-2" },
-            h("h1", { className: "text-lg font-extrabold" }, "Step C Babel不使用版（
+            h("h1", { className: "text-lg font-extrabold" }, "Step C Babel不使用版（表示OK）"),
+            h(
+              "p",
+              { className: "text-xs text-slate-500" },
+              `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${
+                lastPushAt ? ` / 送信: ${lastPushAt}` : ""
+              }${lastPollAt ? ` / 取得: ${lastPollAt}` : ""}`
+            ),
+            h(
+              "form",
+              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2 pt-2" },
+              h("input", {
+                value: syncInput,
+                onChange: (e) => setSyncInput(e.target.value),
+                placeholder: "同期コード",
+                className: "px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+              }),
+              h(
+                "button",
+                { type: "submit", className: "px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold" },
+                "コード反映＆送信テスト"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  onClick: () => deleteDailyMemoFromCloud(todayStr),
+                  className: "px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
+                },
+                "今日メモ削除APIテスト"
+              )
+            )
+          )
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(
+        h(ErrorBoundary, null, h(App, null))
+      );
+    })();
+  </script>
+</body>
+</html>
