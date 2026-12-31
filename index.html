@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>進捗管理アプリ（Step B Babel不使用版）</title>
+  <title>進捗管理アプリ（Step C Babel不使用版）</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -37,7 +37,7 @@
       const APPS_SCRIPT_CALENDAR_URL =
         "https://script.google.com/macros/s/AKfycbxKdRVfAl6ILSO5gsjxL1FlML3qyBpmSejvC0TndofLGJMalMMOaidLv7lS0Ft5xJ7pXg/exec";
 
-      // 本番の Firebase Realtime Database URL を維持してください
+      // ここに本番の Firebase Realtime Database URL（例: https://xxx.firebaseio.com）を設定してください
       const FIREBASE_CONFIG = {
         databaseURL: ""
       };
@@ -134,6 +134,7 @@
         const [syncInput, setSyncInput] = useState(() => localStorage.getItem(STORAGE_KEYS.SYNC_CODE) || "");
         const [cloudStatus, setCloudStatus] = useState(hasFirebase ? "idle" : "disabled");
         const [lastPushAt, setLastPushAt] = useState("");
+        const [lastPollAt, setLastPollAt] = useState("");
 
         const [dailyMemos, setDailyMemos] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMOS, {}));
         const [dailyMemoMeta, setDailyMemoMeta] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMO_META, {}));
@@ -162,7 +163,6 @@
           }
         }, [tasks, habits, deletedIds, deletedHabitIds]);
 
-        // Step B: クラウド上の特定日付メモを削除
         const deleteDailyMemoFromCloud = async (dateKey, codeOverride) => {
           const targetCode = codeOverride !== undefined ? codeOverride : syncCode;
           if (!hasFirebase || !targetCode || !dateKey) return false;
@@ -178,7 +178,6 @@
           }
         };
 
-        // Step B: ref フォールバック付きの pushToCloud
         const pushToCloud = async (
           nextTasks = tasks,
           nextHabits = habits,
@@ -223,6 +222,69 @@
           }
         };
 
+        // Step C: 定期ポーリング（依存配列に dailyMemos / dailyMemoMeta を入れない）
+        useEffect(() => {
+          if (!hasFirebase || !syncCode) return;
+          let cancelled = false;
+          const dbUrl = `${FIREBASE_CONFIG.databaseURL.replace(/\/$/, "")}/rooms/${encodeURIComponent(
+            syncCode
+          )}.json`;
+
+          const poll = async () => {
+            try {
+              const res = await fetch(dbUrl);
+              if (!res.ok || cancelled) return;
+              const data = await res.json();
+              if (!data || cancelled) return;
+
+              if (Array.isArray(data.tasks)) setTasks(data.tasks);
+              if (Array.isArray(data.habits)) setHabits(data.habits);
+              if (Array.isArray(data.deletedIds)) setDeletedIds(data.deletedIds);
+              if (Array.isArray(data.deletedHabitIds)) setDeletedHabitIds(data.deletedHabitIds);
+
+              const hasCloudMemoPayload = Boolean(
+                (data.dailyMemos && typeof data.dailyMemos === "object") ||
+                  (data.dailyMemoMeta && typeof data.dailyMemoMeta === "object")
+              );
+              if (hasCloudMemoPayload) {
+                const cloudMemos =
+                  data.dailyMemos && typeof data.dailyMemos === "object" ? data.dailyMemos : {};
+                const cloudMemoMeta =
+                  data.dailyMemoMeta && typeof data.dailyMemoMeta === "object"
+                    ? data.dailyMemoMeta
+                    : {};
+
+                const { mergedMemos, mergedMeta } = mergeDailyMemos(
+                  latestDailyMemosRef.current,
+                  cloudMemos,
+                  latestDailyMemoMetaRef.current,
+                  cloudMemoMeta
+                );
+
+                if (JSON.stringify(latestDailyMemosRef.current) !== JSON.stringify(mergedMemos)) {
+                  latestDailyMemosRef.current = mergedMemos;
+                  setDailyMemos(mergedMemos);
+                }
+                if (JSON.stringify(latestDailyMemoMetaRef.current) !== JSON.stringify(mergedMeta)) {
+                  latestDailyMemoMetaRef.current = mergedMeta;
+                  setDailyMemoMeta(mergedMeta);
+                }
+              }
+              setCloudStatus("connected");
+              setLastPollAt(new Date().toLocaleTimeString("ja-JP"));
+            } catch {
+              if (!cancelled) setCloudStatus("error");
+            }
+          };
+
+          poll();
+          const timerId = window.setInterval(poll, 4000);
+          return () => {
+            cancelled = true;
+            window.clearInterval(timerId);
+          };
+        }, [hasFirebase, syncCode]);
+
         const handleSaveSyncCode = async (e) => {
           e.preventDefault();
           const code = syncInput.trim();
@@ -252,44 +314,4 @@
           h(
             "div",
             { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-2" },
-            h("h1", { className: "text-lg font-extrabold" }, "Step B Babel不使用版（表示OK）"),
-            h(
-              "p",
-              { className: "text-xs text-slate-500" },
-              `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${lastPushAt ? ` / 最終送信: ${lastPushAt}` : ""}`
-            ),
-            h(
-              "form",
-              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2 pt-2" },
-              h("input", {
-                value: syncInput,
-                onChange: (e) => setSyncInput(e.target.value),
-                placeholder: "同期コード",
-                className: "px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
-              }),
-              h(
-                "button",
-                { type: "submit", className: "px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold" },
-                "コード反映＆送信テスト"
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => deleteDailyMemoFromCloud(todayStr),
-                  className: "px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
-                },
-                "今日メモ削除APIテスト"
-              )
-            )
-          )
-        );
-      }
-
-      ReactDOM.createRoot(document.getElementById("root")).render(
-        h(ErrorBoundary, null, h(App, null))
-      );
-    })();
-  </script>
-</body>
-</html>
+            h("h1", { className: "text-lg font-extrabold" }, "Step C Babel不使用版（
