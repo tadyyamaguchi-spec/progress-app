@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>進捗管理アプリ（Step C Babel不使用版）</title>
+  <title>進捗管理アプリ（Step D + E Babel不使用版）</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -37,9 +37,9 @@
       const APPS_SCRIPT_CALENDAR_URL =
         "https://script.google.com/macros/s/AKfycbxKdRVfAl6ILSO5gsjxL1FlML3qyBpmSejvC0TndofLGJMalMMOaidLv7lS0Ft5xJ7pXg/exec";
 
-      // ここに本番の Firebase Realtime Database URL（例: https://xxx.firebaseio.com）を設定してください
+      // 本番の Firebase Realtime Database URL（例: https://xxx.firebaseio.com）を設定してください
       const FIREBASE_CONFIG = {
-        databaseURL: ""
+        databaseURL: "https://progress-9f58f-default-rtdb.firebaseio.com/"
       };
 
       const STORAGE_KEYS = {
@@ -57,6 +57,12 @@
         const m = String(date.getMonth() + 1).padStart(2, "0");
         const d = String(date.getDate()).padStart(2, "0");
         return `${y}-${m}-${d}`;
+      };
+
+      const parseDateKey = (dateKey) => {
+        const [y, m, d] = (dateKey || "").split("-").map(Number);
+        if (!y || !m || !d) return new Date();
+        return new Date(y, m - 1, d);
       };
 
       const loadJson = (key, fallback) => {
@@ -102,6 +108,18 @@
         return { mergedMemos, mergedMeta };
       };
 
+      const buildMonthCells = (year, monthIndex) => {
+        const firstDay = new Date(year, monthIndex, 1);
+        const startWeekday = firstDay.getDay();
+        const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+        const cells = [];
+        for (let i = 0; i < startWeekday; i += 1) cells.push(null);
+        for (let d = 1; d <= daysInMonth; d += 1) {
+          cells.push(formatDateKey(new Date(year, monthIndex, d)));
+        }
+        return cells;
+      };
+
       class ErrorBoundary extends React.Component {
         constructor(props) {
           super(props);
@@ -124,8 +142,10 @@
 
       function App() {
         const todayStr = formatDateKey();
+        const nowDate = parseDateKey(todayStr);
         const hasFirebase = Boolean(FIREBASE_CONFIG.databaseURL && FIREBASE_CONFIG.databaseURL.trim());
 
+        const [activeTab, setActiveTab] = useState("home"); // "home" | "calendar"
         const [tasks, setTasks] = useState(() => loadJson(STORAGE_KEYS.TASKS, []));
         const [habits, setHabits] = useState(() => loadJson(STORAGE_KEYS.HABITS, []));
         const [deletedIds, setDeletedIds] = useState(() => loadJson(STORAGE_KEYS.DELETED_IDS, []));
@@ -140,6 +160,16 @@
         const [dailyMemoMeta, setDailyMemoMeta] = useState(() => loadJson(STORAGE_KEYS.DAILY_MEMO_META, {}));
         const latestDailyMemosRef = useRef(dailyMemos);
         const latestDailyMemoMetaRef = useRef(dailyMemoMeta);
+
+        // Step E: クイック追記・カレンダー・日記モーダル State
+        const [quickMemoText, setQuickMemoText] = useState("");
+        const [viewMonth, setViewMonth] = useState(() => ({
+          year: nowDate.getFullYear(),
+          month: nowDate.getMonth()
+        }));
+        const [diaryModalDate, setDiaryModalDate] = useState(null);
+        const [diaryDraft, setDiaryDraft] = useState("");
+        const [savingDiary, setSavingDiary] = useState(false);
 
         useEffect(() => { latestDailyMemosRef.current = dailyMemos; }, [dailyMemos]);
         useEffect(() => { latestDailyMemoMetaRef.current = dailyMemoMeta; }, [dailyMemoMeta]);
@@ -222,7 +252,7 @@
           }
         };
 
-        // Step C: 定期ポーリング（依存配列に dailyMemos / dailyMemoMeta を入れない）
+        // Step C: 定期ポーリング
         useEffect(() => {
           if (!hasFirebase || !syncCode) return;
           let cancelled = false;
@@ -285,6 +315,105 @@
           };
         }, [hasFirebase, syncCode]);
 
+        // Step D-1: 今日のメモへ 1行空け（\n\n）で追記
+        const handleAppendTodayMemo = async (e) => {
+          if (e && e.preventDefault) e.preventDefault();
+          const trimmed = quickMemoText.trim();
+          if (!trimmed) return;
+
+          const now = Date.now();
+          const currentMemos = { ...(latestDailyMemosRef.current || {}) };
+          const existing = (currentMemos[todayStr] || "").trim();
+          const nextValue = existing ? `${existing}\n\n${trimmed}` : trimmed;
+
+          const nextMemos = { ...currentMemos, [todayStr]: nextValue };
+          const nextMeta = {
+            ...(latestDailyMemoMetaRef.current || {}),
+            [todayStr]: { updatedAt: now, deleted: false }
+          };
+
+          latestDailyMemosRef.current = nextMemos;
+          latestDailyMemoMetaRef.current = nextMeta;
+          setDailyMemos(nextMemos);
+          setDailyMemoMeta(nextMeta);
+          setQuickMemoText("");
+
+          if (syncCode && hasFirebase) {
+            await pushToCloud(
+              tasks,
+              habits,
+              deletedIds,
+              deletedHabitIds,
+              syncCode,
+              nextMemos,
+              nextMeta
+            );
+          }
+        };
+
+        // Step D-2: 日付指定の上書き保存／空保存による墓石削除
+        const handleSaveDiaryForDate = async (dateKey, rawText) => {
+          if (!dateKey) return;
+          setSavingDiary(true);
+          try {
+            const now = Date.now();
+            const trimmed = (rawText || "").trim();
+            const nextMemos = { ...(latestDailyMemosRef.current || {}) };
+            const nextMeta = { ...(latestDailyMemoMetaRef.current || {}) };
+
+            if (!trimmed) {
+              delete nextMemos[dateKey];
+              nextMeta[dateKey] = { updatedAt: now, deleted: true };
+
+              latestDailyMemosRef.current = nextMemos;
+              latestDailyMemoMetaRef.current = nextMeta;
+              setDailyMemos(nextMemos);
+              setDailyMemoMeta(nextMeta);
+
+              if (syncCode && hasFirebase) {
+                await deleteDailyMemoFromCloud(dateKey, syncCode);
+                await pushToCloud(
+                  tasks,
+                  habits,
+                  deletedIds,
+                  deletedHabitIds,
+                  syncCode,
+                  nextMemos,
+                  nextMeta
+                );
+              }
+            } else {
+              nextMemos[dateKey] = rawText;
+              nextMeta[dateKey] = { updatedAt: now, deleted: false };
+
+              latestDailyMemosRef.current = nextMemos;
+              latestDailyMemoMetaRef.current = nextMeta;
+              setDailyMemos(nextMemos);
+              setDailyMemoMeta(nextMeta);
+
+              if (syncCode && hasFirebase) {
+                await pushToCloud(
+                  tasks,
+                  habits,
+                  deletedIds,
+                  deletedHabitIds,
+                  syncCode,
+                  nextMemos,
+                  nextMeta
+                );
+              }
+            }
+            setDiaryModalDate(null);
+          } finally {
+            setSavingDiary(false);
+          }
+        };
+
+        const openDiaryModal = (dateKey) => {
+          setDiaryModalDate(dateKey);
+          setDiaryDraft((latestDailyMemosRef.current && latestDailyMemosRef.current[dateKey]) || "");
+        };
+
         const handleSaveSyncCode = async (e) => {
           e.preventDefault();
           const code = syncInput.trim();
@@ -308,23 +437,74 @@
           [dailyMemos]
         );
 
+        const monthCells = useMemo(
+          () => buildMonthCells(viewMonth.year, viewMonth.month),
+          [viewMonth.year, viewMonth.month]
+        );
+
+        const shiftMonth = (delta) => {
+          setViewMonth((prev) => {
+            const d = new Date(prev.year, prev.month + delta, 1);
+            return { year: d.getFullYear(), month: d.getMonth() };
+          });
+        };
+
         return h(
           "div",
-          { className: "max-w-3xl mx-auto p-6 space-y-4" },
+          { className: "max-w-4xl mx-auto p-4 sm:p-6 space-y-4" },
+          // ヘッダー＆タブ
           h(
-            "div",
-            { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-2" },
-            h("h1", { className: "text-lg font-extrabold" }, "Step C Babel不使用版（表示OK）"),
+            "header",
+            { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
             h(
-              "p",
-              { className: "text-xs text-slate-500" },
-              `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${
-                lastPushAt ? ` / 送信: ${lastPushAt}` : ""
-              }${lastPollAt ? ` / 取得: ${lastPollAt}` : ""}`
+              "div",
+              { className: "flex flex-wrap items-center justify-between gap-2" },
+              h(
+                "div",
+                null,
+                h("h1", { className: "text-lg font-extrabold" }, "進捗管理アプリ（Step D + E）"),
+                h(
+                  "p",
+                  { className: "text-xs text-slate-500" },
+                  `今日: ${todayStr} / Firebase: ${cloudStatus} / メモ日数: ${memoCount}日${
+                    lastPushAt ? ` / 送信: ${lastPushAt}` : ""
+                  }${lastPollAt ? ` / 取得: ${lastPollAt}` : ""}`
+                )
+              ),
+              h(
+                "div",
+                { className: "flex gap-2" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveTab("home"),
+                    className: `px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
+                      activeTab === "home"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-300"
+                    }`
+                  },
+                  "今日の作業"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setActiveTab("calendar"),
+                    className: `px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
+                      activeTab === "calendar"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-300"
+                    }`
+                  },
+                  "カレンダー・日記"
+                )
+              )
             ),
             h(
               "form",
-              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2 pt-2" },
+              { onSubmit: handleSaveSyncCode, className: "flex flex-wrap gap-2" },
               h("input", {
                 value: syncInput,
                 onChange: (e) => setSyncInput(e.target.value),
@@ -334,19 +514,197 @@
               h(
                 "button",
                 { type: "submit", className: "px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold" },
-                "コード反映＆送信テスト"
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => deleteDailyMemoFromCloud(todayStr),
-                  className: "px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
-                },
-                "今日メモ削除APIテスト"
+                "コード反映＆同期"
               )
             )
-          )
+          ),
+
+          // タブ1: 今日の作業（クイック追記カード）
+          activeTab === "home" &&
+            h(
+              "section",
+              { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
+              h(
+                "div",
+                { className: "flex items-center justify-between gap-2" },
+                h("h2", { className: "text-sm font-extrabold" }, `今日のメモ（${todayStr}）`),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => openDiaryModal(todayStr),
+                    className: "px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                  },
+                  "全文編集・削除"
+                )
+              ),
+              h(
+                "form",
+                { onSubmit: handleAppendTodayMemo, className: "flex flex-col sm:flex-row gap-2" },
+                h("input", {
+                  value: quickMemoText,
+                  onChange: (e) => setQuickMemoText(e.target.value),
+                  placeholder: "1行空け（\\n\\n）で追記するメモを入力...",
+                  className: "flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                }),
+                h(
+                  "button",
+                  { type: "submit", className: "px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" },
+                  "追記して同期"
+                )
+              ),
+              h(
+                "pre",
+                { className: "p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs whitespace-pre-wrap min-h-[72px]" },
+                (dailyMemos && dailyMemos[todayStr]) || "今日のメモはまだありません。"
+              )
+            ),
+
+          // タブ2: カレンダー＆メモバッジ
+          activeTab === "calendar" &&
+            h(
+              "section",
+              { className: "bg-white rounded-2xl border border-slate-200 p-4 space-y-3" },
+              h(
+                "div",
+                { className: "flex items-center justify-between" },
+                h("h2", { className: "text-sm font-extrabold" }, `${viewMonth.year}年 ${viewMonth.month + 1}月`),
+                h(
+                  "div",
+                  { className: "flex gap-2" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => shiftMonth(-1),
+                      className: "px-3 py-1 rounded-lg border border-slate-300 text-xs font-bold"
+                    },
+                    "前月"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => shiftMonth(1),
+                      className: "px-3 py-1 rounded-lg border border-slate-300 text-xs font-bold"
+                    },
+                    "翌月"
+                  )
+                )
+              ),
+              h(
+                "div",
+                { className: "grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-500" },
+                ["日", "月", "火", "水", "木", "金", "土"].map((w) => h("div", { key: w }, w))
+              ),
+              h(
+                "div",
+                { className: "grid grid-cols-7 gap-1.5" },
+                monthCells.map((dateKey, idx) => {
+                  if (!dateKey) return h("div", { key: `empty-${idx}`, className: "h-20 rounded-xl bg-slate-50/60" });
+                  const hasMemo = Boolean(((dailyMemos && dailyMemos[dateKey]) || "").trim());
+                  const isToday = dateKey === todayStr;
+                  return h(
+                    "div",
+                    {
+                      key: dateKey,
+                      onClick: () => openDiaryModal(dateKey),
+                      className: `h-20 rounded-xl border p-1.5 text-left cursor-pointer flex flex-col justify-between transition ${
+                        isToday
+                          ? "border-blue-500 bg-blue-50/50"
+                          : "border-slate-200 bg-white hover:bg-slate-50"
+                      }`
+                    },
+                    h(
+                      "div",
+                      { className: "flex items-center justify-between" },
+                      h("span", { className: "text-xs font-bold" }, Number(dateKey.slice(-2))),
+                      hasMemo &&
+                        h(
+                          "button",
+                          {
+                            type: "button",
+                            onClick: (e) => {
+                              e.stopPropagation();
+                              openDiaryModal(dateKey);
+                            },
+                            className: "px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
+                          },
+                          "日記"
+                        )
+                    ),
+                    h(
+                      "div",
+                      { className: "text-[10px] text-slate-500 line-clamp-2 whitespace-pre-wrap" },
+                      hasMemo ? dailyMemos[dateKey] : ""
+                    )
+                  );
+                })
+              )
+            ),
+
+          // 日記編集モーダル
+          diaryModalDate &&
+            h(
+              "div",
+              {
+                className: "fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4",
+                onClick: () => !savingDiary && setDiaryModalDate(null)
+              },
+              h(
+                "div",
+                {
+                  className: "w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xl",
+                  onClick: (e) => e.stopPropagation()
+                },
+                h(
+                  "div",
+                  { className: "flex items-center justify-between" },
+                  h("h3", { className: "text-sm font-extrabold" }, `日記編集（${diaryModalDate}）`),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      disabled: savingDiary,
+                      onClick: () => setDiaryModalDate(null),
+                      className: "text-xs font-bold text-slate-500 hover:text-slate-800"
+                    },
+                    "閉じる"
+                  )
+                ),
+                h("textarea", {
+                  rows: 8,
+                  value: diaryDraft,
+                  onChange: (e) => setDiaryDraft(e.target.value),
+                  placeholder: "空にして保存するとこの日の日記を削除（墓石同期）します。",
+                  className: "w-full p-3 rounded-xl border border-slate-300 text-sm"
+                }),
+                h(
+                  "div",
+                  { className: "flex flex-wrap justify-end gap-2" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      disabled: savingDiary,
+                      onClick: () => handleSaveDiaryForDate(diaryModalDate, ""),
+                      className: "px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
+                    },
+                    "空保存で削除"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      disabled: savingDiary,
+                      onClick: () => handleSaveDiaryForDate(diaryModalDate, diaryDraft),
+                      className: "px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                    },
+                    savingDiary ? "保存中..." : "保存して同期"
+                  )
+                )
+              )
+            )
         );
       }
 
